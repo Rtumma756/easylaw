@@ -369,7 +369,7 @@ export function renderAccounts(C) {
       ${C.statCard(C.t("received"), fmtCAD(trust.received), "")}
       ${C.statCard(C.t("used"), fmtCAD(trust.used), "")}
       ${C.statCard(C.t("balance"), fmtCAD(trust.balance), "")}
-      ${C.statCard(C.t("forecast"), fc.expected ? `${fc.expected.weeks} ${C.t("weeks")}` : C.t("noForecast"), fcSub)}
+      ${C.statCard(C.t("forecast"), fc.expected ? `${fc.expected.weeks} ${fc.expected.weeks === 1 ? C.t("week") : C.t("weeks")}` : C.t("noForecast"), fcSub)}
     </div>
     ${alert.level !== "ok" && alert.level !== "none" ? `<p class="warn">${C.esc(alert.level === "urgent" ? C.t("trustAlert90") : C.t("trustAlert75"))} — ${alert.usedPct}% ${C.esc(C.t("trustUsedPct"))}</p>` : ""}
     <p><button data-action="open-flow" data-flow="trustReceipt" data-matter="${btnMatter}">${C.esc(C.t("recordTrustReceipt"))}</button> <button data-action="open-flow" data-flow="trustUse" data-matter="${btnMatter}">${C.esc(C.t("recordTrustUse"))}</button> <button data-action="open-flow" data-flow="replenish" data-matter="${btnMatter}">${C.esc(C.t("draftReplenishment"))}</button></p>
@@ -500,11 +500,14 @@ export function flowHtml(C) {
         `<label class="field">${C.esc(C.t("customPracticeArea"))}<input data-f="customArea" type="text" value="${C.esc(d.customArea || "")}"></label>` +
         fField(C, "feeArrangement", fSelect("feeArrangement", [["Hourly", C.t("hourly")], ["Fixed fee", C.t("fixedFee")], ["Contingency", C.t("contingency")]], d.feeArrangement || "Hourly")) +
         `<div class="two-col">${fField(C, "budget", fInput("budget", "number", d.budget ?? ""))}${fField(C, "matterRate", fInput("hourlyRate", "number", d.hourlyRate ?? ""))}</div>` +
-        fField(C, "responsible", fSelect("responsible", C.state.users.map((u) => [u.id, u.name]), d.responsible || C.state.currentUserId));
-      else body = fField(C, "relatedContacts", fSelect("relatedContact", [["", "—"], ...C.state.contacts.map((c) => [c.id, c.name])], d.relatedContact || "")) +
+        fField(C, "responsible", fSelect("responsible", C.state.users.map((u) => [u.id, u.name]), d.responsible || C.state.currentUserId)) +
+        fField(C, "relatedContacts", fSelect("relatedContact", [["", "—"], ...C.state.contacts.map((c) => [c.id, c.name])], d.relatedContact || "")) +
         fField(C, "location", fInput("location", "text", d.location || "")) + fField(C, "court", fInput("court", "text", d.court || "")) +
-        fField(C, "customField", fInput("customField", "text", d.customField || "")) +
-        `<dl class="facts"><dt>${C.esc(C.t("client"))}</dt><dd>${C.esc((C.contactById(d.client) || {}).name || "")}</dd><dt>${C.esc(C.t("description"))}</dt><dd>${C.esc(d.name || "")}</dd><dt>${C.esc(C.t("practiceArea"))}</dt><dd>${C.esc(d.customArea || d.practiceArea || "")}</dd><dt>${C.esc(C.t("feeArrangement"))}</dt><dd>${C.esc(d.feeArrangement || "")}</dd></dl>`;
+        fField(C, "customField", fInput("customField", "text", d.customField || ""));
+      // Review is a summary only: the four detail fields above used to be
+      // rendered here as editable inputs above the summary, which read as
+      // the form re-displayed. Their entered values appear as summary rows.
+      else body = `<dl class="facts"><dt>${C.esc(C.t("client"))}</dt><dd>${C.esc((C.contactById(d.client) || {}).name || "")}</dd><dt>${C.esc(C.t("description"))}</dt><dd>${C.esc(d.name || "")}</dd><dt>${C.esc(C.t("practiceArea"))}</dt><dd>${C.esc(d.customArea || d.practiceArea || "")}</dd><dt>${C.esc(C.t("feeArrangement"))}</dt><dd>${C.esc(d.feeArrangement || "")}</dd><dt>${C.esc(C.t("relatedContacts"))}</dt><dd>${C.esc((C.contactById(d.relatedContact) || {}).name || "—")}</dd><dt>${C.esc(C.t("location"))}</dt><dd>${C.esc(d.location || "—")}</dd><dt>${C.esc(C.t("court"))}</dt><dd>${C.esc(d.court || "—")}</dd><dt>${C.esc(C.t("customField"))}</dt><dd>${C.esc(d.customField || "—")}</dd></dl>`;
       break;
     }
     case "expense": {

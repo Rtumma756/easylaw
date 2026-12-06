@@ -568,7 +568,10 @@ function renderWizard() {
       ${overlap ? `<p class="warn">${esc(t("overlapWarning"))}</p>` : ""}`;
     }
   }
-  const art = stepArtHtml({ state, t, esc, lang }, "time", wizard.step);
+  // Review (step 4) shows the real entry below; the fixed sample chips
+  // ("2 h" / "$600") sat above the actual "Duration: 1 h" / "Amount: $300"
+  // and read as the entry's own values. No sample strip on Review.
+  const art = stepArtHtml({ state, t, esc, lang }, "time", wizard.step, { noSample: wizard.step === 4 });
   return `<div class="modal-overlay" id="wiz-overlay"><div class="modal" role="dialog" aria-label="${esc(t("newTimeEntry"))}">
     <div class="modal-head"><h2>${esc(t("newTimeEntry"))}</h2><button id="wiz-x" aria-label="${esc(t("close"))}">×</button></div>
     ${stepBar}

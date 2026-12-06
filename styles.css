@@ -199,7 +199,14 @@ fieldset.field label { display: block; padding: 0.35rem 0; }
 fieldset.field legend { font-weight: 600; padding: 0; }
 .modal-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; margin-top: 1rem; flex: none; }
 .modal-foot button { border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 0.5rem 0.9rem; cursor: pointer; }
-.modal-foot button.primary-btn { border: 0; }
+/* Specificity trap (round 3, Dec 5 UAT): `.modal-foot button` (0,1,1) beats
+   `.primary-btn` (0,1,0) on background, so the footer's Next/Confirm got a
+   WHITE background while keeping `.primary-btn`'s WHITE text — white on
+   white, invisible in place (geometry was fine, which is why two rounds of
+   bounding-box checks passed while the live browser still failed). The
+   footer primary must re-assert the accent background + on-accent text here
+   at (0,2,1), and the suite now asserts the painted colours, not just the rect. */
+.modal-foot button.primary-btn { border: 0; background: var(--accent); color: var(--on-accent); }
 .wizard-error { color: #9b1c1c; background: #fdecec; border: 1px solid #f3c2c2; border-radius: 8px; padding: 0.5rem 0.7rem; }
 .warn { color: var(--warn); background: #fdf3d7; border: 1px solid #e8d48a; border-radius: 8px; padding: 0.5rem 0.7rem; }
 .amount-line { font-weight: 700; font-size: 1.05rem; }

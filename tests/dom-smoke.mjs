@@ -156,6 +156,8 @@ await page.click("#wiz-next");
 await page.waitForTimeout(300);
 const review = await page.locator(".wizard-body").innerText();
 check("review shows duration, rate, amount and billing as Billable · Unbilled (never Invoiced at log time)", review.includes("2 h") && review.includes("$300/h") && review.includes("$600") && review.includes("Billable") && review.includes("Unbilled") && !review.includes("Invoiced"));
+check("review step shows no sample strip (the fixed 2 h / $600 sample read as the entry's own values)",
+  (await page.locator("#wiz-overlay .sample-strip").count()) === 0);
 await page.click("#wiz-confirm");
 await page.waitForTimeout(500);
 check("entry saved flash shows", (await page.locator(".flash").innerText()).includes("Time entry saved"));
@@ -603,6 +605,10 @@ const modalState = () => page.evaluate(() => {
     vw: window.innerWidth, vh: window.innerHeight,
     docSW: document.documentElement.scrollWidth,
     btn: bb ? { id: btn.id, x: Math.round(bb.x), right: Math.round(bb.right), y: Math.round(bb.y), bottom: Math.round(bb.bottom) } : null,
+    // Round 3: geometry is NOT visibility — the button was white text on a
+    // white background (invisible in place) while every rect check passed.
+    // The painted colours are asserted in checkModal.
+    btnPaint: btn ? (() => { const s = getComputedStyle(btn); return { bg: s.backgroundColor, color: s.color }; })() : null,
     over,
     checkbox: cb ? { display: getComputedStyle(cb).display, w: Math.round(cb.getBoundingClientRect().width) } : null,
   };
@@ -611,6 +617,11 @@ async function checkModal(label, wantCheckbox = false) {
   const s = await modalState();
   const btnOk = !!s && !!s.btn && s.btn.x >= 0 && s.btn.right <= s.vw && s.btn.y >= 0 && s.btn.bottom <= s.vh;
   check(`${label}: primary button inside the viewport (x and y)`, btnOk, JSON.stringify(s && s.btn));
+  // Round 3: the button was white-on-white (invisible in place) while the
+  // rect checks passed — assert the PAINTED colours: accent background
+  // (#1f4e79) with contrasting text.
+  const paintOk = !!s && !!s.btnPaint && s.btnPaint.bg === "rgb(31, 78, 121)" && s.btnPaint.bg !== s.btnPaint.color;
+  check(`${label}: primary button is painted readable (accent background, contrasting text)`, paintOk, JSON.stringify(s && s.btnPaint));
   check(`${label}: no horizontal overflow inside the modal`, !!s && s.over.length === 0, s ? s.over.join(", ") : "no modal");
   check(`${label}: no page-level horizontal overflow from the dialog`, !!s && s.docSW <= s.vw, s ? `scrollWidth ${s.docSW} vs viewport ${s.vw}` : "no modal");
   if (wantCheckbox) {
@@ -640,9 +651,16 @@ for (const [vw, vh] of [[1920, 800], [1280, 800], [1024, 768], [390, 844]]) {
   await page.click("#flow-next");
   await page.waitForTimeout(300);
   await checkModal(`New matter step 2 at ${vw}x${vh}`);
+  await page.fill('input[data-f="location"]', "Toronto");
+  await page.fill('input[data-f="court"]', "Ontario Superior Court");
   await page.click("#flow-next");
   await page.waitForTimeout(300);
   await checkModal(`New matter step 3 at ${vw}x${vh}`);
+  check(`New matter step 3 at ${vw}x${vh}: Review is a summary only (no form fields)`,
+    (await page.locator("#flow-overlay .wizard-body input, #flow-overlay .wizard-body select, #flow-overlay .wizard-body textarea").count()) === 0);
+  const reviewBody = await page.locator("#flow-overlay .wizard-body").innerText();
+  check(`New matter step 3 at ${vw}x${vh}: Review summary shows the entered Location and Court`,
+    reviewBody.includes("Toronto") && reviewBody.includes("Ontario Superior Court"));
   await page.click("#flow-cancel");
   await page.waitForTimeout(250);
 }

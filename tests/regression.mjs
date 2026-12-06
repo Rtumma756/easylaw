@@ -14,7 +14,7 @@ import {
   findOverlap, fmtCAD, fmtHours,
 } from "../finance.js";
 import { canDo, LAWYER_ONLY_ACTIONS, roleLabelKey, canEditEntry } from "../permissions.js";
-import { billableActivities, billTotalForLines, trustAlert, conflictSearch, allTransactions, REPORT_TYPES, openFlow, confirmFlow, handleInline, renderTime, renderAccounts, mod } from "../fin.js";
+import { billableActivities, billTotalForLines, trustAlert, conflictSearch, allTransactions, REPORT_TYPES, openFlow, closeFlow, confirmFlow, handleInline, renderTime, renderAccounts, mod, flow, flowHtml } from "../fin.js";
 import { reportData, reportState, setReportSlice } from "../reports.js";
 import { stepArtHtml } from "../stepart.js";
 import { cascadeRows } from "../rules.js";
@@ -480,8 +480,8 @@ check("fin.js stays under the 90KB single-file upload cap (Reports split out in 
     stepArtHtml(artC, "task", 1).includes("Draft affidavit of documents") && stepArtHtml(artC, "task", 1).includes("M-2026-0147"));
   check("step art: flows without step art render nothing (event)",
     stepArtHtml(artC, "event", 1) === "" && stepArtHtml(artC, "contact", 1) === "");
-  check("time wizard calls stepArtHtml per step",
-    appJs.includes('stepArtHtml({ state, t, esc, lang }, "time", wizard.step)'));
+  check("time wizard calls stepArtHtml per step (no sample strip on Review)",
+    appJs.includes('stepArtHtml({ state, t, esc, lang }, "time", wizard.step, { noSample: wizard.step === 4 })'));
   check("fin.js flows call stepArtHtml per step",
     finJs.includes("stepArtHtml(C, flow.kind, flow.step)"));
   const css = fs.readFileSync(new URL("../styles.css", import.meta.url), "utf-8");
@@ -586,7 +586,7 @@ check("fin.js stays under the 90KB single-file upload cap (Reports split out in 
     finJs.includes('mod.accMatter === "All"') && finJs.includes("retainerSummary(C.state.trustTx)"));
   // 6. Forecast value is weeks only; the depletion date rides in the sub line.
   check("fix: forecast stat value is weeks only; the depletion date rides in the sub line",
-    finJs.includes('${fc.expected.weeks} ${C.t("weeks")}`') && finJs.includes('C.t("depletes")'));
+    finJs.includes('fc.expected.weeks === 1 ? C.t("week") : C.t("weeks")') && finJs.includes('C.t("depletes")'));
   check("fix: 'depletes' i18n key present EN+FR",
     "depletes" in STRINGS.en && "depletes" in STRINGS.fr);
   // 1. Modal footer always visible; textarea is a full-width block field.
@@ -705,6 +705,74 @@ check("fin.js stays under the 90KB single-file upload cap (Reports split out in 
   check("fix2: checkboxes/radios are inline beside their label, not 100%-wide blocks",
     css.includes('.field > input:not([type="checkbox"]):not([type="radio"])')
     && css.includes('.field > input[type="checkbox"], .field > input[type="radio"] { display: inline-block; width: auto;'));
+}
+
+// ---- 18. Fix round 3 (Dec 5, 2026 UAT): invisible dialog button + Review
+// cleanups + forecast grammar ----
+// ROOT CAUSE of the invisible button (found by measuring computed styles, not
+// geometry): `.modal-foot button` (0,1,1) beats `.primary-btn` (0,1,0) on
+// background, so the footer's Next/Confirm got a WHITE background while
+// keeping `.primary-btn`'s WHITE text — white on white, painted but
+// invisible in place. Geometry was always fine, which is why two rounds of
+// bounding-box checks passed while the live browser still failed. The guard
+// is now the PAINTED colours, asserted in the DOM smoke at every viewport.
+{
+  const today = iso(new Date());
+  const css = fs.readFileSync(new URL("../styles.css", import.meta.url), "utf-8");
+  check("fix3: footer primary re-asserts the accent background + on-accent text (beats .modal-foot button on background)",
+    css.includes(".modal-foot button.primary-btn { border: 0; background: var(--accent); color: var(--on-accent); }"));
+  const mockC = (s) => ({
+    state: s, save() {}, setFlash() {}, render() {},
+    t: (k) => STRINGS.en[k] ?? k, esc: (v) => String(v ?? ""), lang: "en", todayISO: () => today,
+    matterById: (id) => s.matters.find((m) => m.id === id),
+    contactById: (id) => s.contacts.find((c) => c.id === id),
+    userById: (id) => s.users.find((u) => u.id === id),
+    me: () => s.users[0],
+    statCard: (label, value, sub) => `<div class="stat"><span>${label}</span><strong>${value}</strong><span>${sub}</span></div>`,
+  });
+  // Forecast grammar, rendered: exactly 1.0 week reads "1 week", never
+  // "1 weeks" (EN + FR), while 0.5 stays plural.
+  check("fix3: 'week' i18n key exists EN + FR",
+    STRINGS.en.week === "week" && STRINGS.fr.week === "semaine");
+  const s4 = structuredClone(seed);
+  s4.trustTx = [{ id: "tt-1wk", matterId: "m-0147", client: "c-singh", date: "2026-12-01", type: "Received", amount: 1000, note: "Retainer" }];
+  s4.timeEntries = s4.timeEntries.filter((e) => e.matterId !== "m-0147");
+  s4.timeEntries.push({ id: "te-1wk", matterId: "m-0147", category: "Research", item: "1-week probe", date: today, hours: 2, rate: 500, rateSource: "Custom", status: "Billable", billing: "Unbilled", owner: "u-tremblay" });
+  mod.accTab = "trust"; mod.accMatter = "m-0147";
+  const oneWeekHtml = renderAccounts(mockC(s4));
+  check("fix3: a 1.0-week forecast renders '1 week' (singular)",
+    oneWeekHtml.includes("1 week") && !oneWeekHtml.includes("1 weeks"), oneWeekHtml.slice(0, 300));
+  const seedTrustHtml = renderAccounts(mockC(seed));
+  check("fix3: the seed's 0.5-week forecast still renders plural '0.5 weeks'",
+    seedTrustHtml.includes("0.5 weeks"), seedTrustHtml.slice(0, 300));
+  mod.accTab = "accounts"; mod.accMatter = "m-0147";
+  // Review-step sample strip: the time wizard's Review no longer renders it
+  // (the fixed "2 h / $600" sample sat above the real "1 h / $300" entry);
+  // steps 1–3 keep the strip.
+  const fakeC = { state: seed, t: (k) => STRINGS.en[k] ?? k, esc: (s) => String(s ?? ""), lang: "en" };
+  check("fix3: stepArtHtml with noSample renders the art banner but no sample strip (Review)",
+    stepArtHtml(fakeC, "time", 4, { noSample: true }).includes("step-art")
+    && !stepArtHtml(fakeC, "time", 4, { noSample: true }).includes("sample-strip"));
+  check("fix3: stepArtHtml without noSample still renders the sample strip (steps 1–3)",
+    stepArtHtml(fakeC, "time", 1).includes("sample-strip")
+    && stepArtHtml(fakeC, "time", 2).includes("sample-strip")
+    && stepArtHtml(fakeC, "time", 3).includes("sample-strip"));
+  // New matter Review is a summary only: the four detail fields live on
+  // step 2 now, and Review shows their values as rows — no form fields.
+  openFlow("matter", { client: "c-singh", name: "Probe v. Test", location: "Toronto", court: "Ontario Superior Court", customField: "Ref A1", relatedContact: "c-singh" });
+  flow.step = 2;
+  const step2Html = flowHtml(mockC(seed));
+  check("fix3: New matter step 2 carries the detail fields (Related contacts, Location, Court, Custom field)",
+    step2Html.includes('data-f="relatedContact"') && step2Html.includes('data-f="location"')
+    && step2Html.includes('data-f="court"') && step2Html.includes('data-f="customField"'));
+  flow.step = 3;
+  const reviewHtml = flowHtml(mockC(seed));
+  check("fix3: New matter Review has no form fields (summary only — no inputs, selects or textareas)",
+    !/<input|<select|<textarea/.test(reviewHtml), reviewHtml.slice(0, 400));
+  check("fix3: New matter Review summary shows the entered Location, Court, Custom field and related contact",
+    reviewHtml.includes("Toronto") && reviewHtml.includes("Ontario Superior Court")
+    && reviewHtml.includes("Ref A1") && reviewHtml.includes("Harpreet Singh"));
+  closeFlow();
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

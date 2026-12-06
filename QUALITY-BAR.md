@@ -234,11 +234,38 @@ session; nothing was created, saved, sent, invited or paid there.
   the body. Smoke asserts Next/Confirm inside the viewport (x and y) with
   zero horizontal overflow inside the modal at 1920×800, 1280×800,
   1024×768 and 390×844 for New matter (all 3 steps), New bill (all 3
-  steps), New contact and the time wizard. Note: the failure did not
-  reproduce in headless Chromium at any viewport against the live files
-  (byte-identical to the commit); the live browser's window likely loaded
-  a cached pre-round-1 build (commit 8:53 p.m., UAT 8:56 p.m.) — the
-  hardening makes the geometry impossible regardless.
+  steps), New contact and the time wizard. CORRECTION (fix round 3): the
+  cached-build theory was wrong — the button was never off-screen. It was
+  white text on a white background (see next item); the geometry checks
+  passed because the rect was always inside the viewport.
+- **Modals, invisible primary button (fix round 3, Dec 5, 2026):** the
+  Next/Confirm button was INVISIBLE IN PLACE in every dialog — white text
+  on a white background — while Cancel showed and the button stayed
+  enabled and clickable through accessibility controls. Root cause,
+  proven by computed styles (not geometry): `.modal-foot button`
+  (specificity 0,1,1) beats `.primary-btn` (0,1,0) on `background`, so the
+  footer's primary got `var(--surface)` (white) while keeping
+  `.primary-btn`'s white text. Fix: `.modal-foot button.primary-btn`
+  re-asserts `background: var(--accent); color: var(--on-accent)` at
+  (0,2,1). Reproduced in Chromium at 1920×1000 against the live files
+  (byte-identical to the deployed commit): the pre-fix screenshot shows
+  Cancel only; the post-fix screenshot shows the dark-blue Next. Lesson
+  recorded: geometry checks are not visibility checks — the suite now
+  asserts the PAINTED colours (accent background rgb(31, 78, 121) with
+  contrasting text) for the primary button in every dialog at 1920/1280/
+  1024/390. The cache theory is dead: the failure reproduced from a fresh
+  load of byte-identical files, and all served files md5-match the commit.
+- **Review steps show summaries, not samples/forms (fix round 3, Dec 5,
+  2026):** (1) the time wizard's Review step no longer renders the sample
+  strip — the fixed "2 h / $600" sample sat above the real "Duration: 1 h
+  / Amount: $300" and read as the entry's own values (steps 1–3 keep the
+  strip); (2) New matter Review is a summary only — Related contacts,
+  Location, Court and Custom field moved to the Fee step as editable
+  fields and appear on Review as summary rows (their values are saved by
+  confirmFlow as before).
+- **Forecast grammar (fix round 3, Dec 5, 2026):** exactly 1.0 week reads
+  "1 week" / "1 semaine" (singular), anything else stays plural ("0.5
+  weeks"). Asserted rendered for both cases in the suite.
 - **Entry status after billing (fix round 2, Dec 5, 2026):** one display
   vocabulary in every view — a billable entry reads its BILLING state,
   not its status field: freshly logged work reads "Unbilled", it becomes

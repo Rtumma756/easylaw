@@ -93,9 +93,12 @@ export function sampleStripHtml(C, kind, step) {
 
 // The per-step background banner + sample strip for a core flow.
 // Returns "" for flows without step art (they keep the step bar + fade).
-export function stepArtHtml(C, kind, step) {
+// opts.noSample skips the strip: on a Review step the real entry is shown
+// directly below, and the fixed sample chips ("2 h" / "$600") sat above the
+// actual "Duration: 1 h" / "Amount: $300" and read as the entry's own values.
+export function stepArtHtml(C, kind, step, opts = {}) {
   const def = ART[kind];
   if (!def || step < 1 || step > def.length) return "";
   const [cls, scene, labelKey] = def[step - 1];
-  return `<div class="step-art ${cls}"><span class="art-glyph">${scene}</span><span class="art-chip">${C.esc(C.t(labelKey))}</span></div>${sampleStripHtml(C, kind, step)}`;
+  return `<div class="step-art ${cls}"><span class="art-glyph">${scene}</span><span class="art-chip">${C.esc(C.t(labelKey))}</span></div>${opts.noSample ? "" : sampleStripHtml(C, kind, step)}`;
 }
