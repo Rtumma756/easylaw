@@ -482,8 +482,8 @@ check("fin.js stays under the 90KB single-file upload cap (Reports split out in 
     stepArtHtml(artC, "event", 1) === "" && stepArtHtml(artC, "contact", 1) === "");
   check("time wizard calls stepArtHtml per step (no sample strip on Review)",
     appJs.includes('stepArtHtml({ state, t, esc, lang }, "time", wizard.step, { noSample: wizard.step === 4 })'));
-  check("fin.js flows call stepArtHtml per step",
-    finJs.includes("stepArtHtml(C, flow.kind, flow.step)"));
+  check("fin.js flows call stepArtHtml per step (bill passes the selected client + no strip on Review)",
+    finJs.includes("stepArtHtml(C, flow.kind, flow.step,") && finJs.includes('{ clientId: d.clientId, noSample: flow.step === 3 }'));
   const css = fs.readFileSync(new URL("../styles.css", import.meta.url), "utf-8");
   check("step-art CSS exists (gradients, floaty animation, sample strip, repeat rows)",
     css.includes(".step-art") && css.includes("@keyframes floaty") && css.includes(".sample-strip")
@@ -772,6 +772,65 @@ check("fin.js stays under the 90KB single-file upload cap (Reports split out in 
   check("fix3: New matter Review summary shows the entered Location, Court, Custom field and related contact",
     reviewHtml.includes("Toronto") && reviewHtml.includes("Ontario Superior Court")
     && reviewHtml.includes("Ref A1") && reviewHtml.includes("Harpreet Singh"));
+  closeFlow();
+}
+
+// ---- 19. Fix round 4 (Dec 5, 2026 UAT): time-wizard step label cut at
+// 390px + bill sample strip stuck on the first client ----
+// The UAT saw "3 (no label)" on the time wizard's Review step bar at
+// 1920x1000. That does NOT reproduce: in headless Chromium the "Time" label
+// is in the DOM, has width and paints at 1920/1366/1280/1024, under DejaVu
+// Sans, and under a 20px root font — the desktop bar has ~160px of slack.
+// The reproducible instance of the same defect is at 390px: the bar
+// overflowed by ~30px and the active "Review" label was half-cut ("Revi"),
+// and the 390 sweep's clipped() helper skips the bar because its overflow-x
+// is auto. Fix: tighten the bar below 480px so all four labels fit without
+// scrolling; the guard is an explicit all-labels-visible check in both
+// browser suites, not the generic clipped() helper.
+{
+  const css = fs.readFileSync(new URL("../styles.css", import.meta.url), "utf-8");
+  check("fix4: step bar tightens below 480px so all four labels fit without scrolling",
+    css.includes("@media (max-width: 480px)") && css.includes(".wizard-steps { gap: 0.25rem; font-size: 0.85rem; }")
+    && css.includes(".wizard-steps li { padding: 0.2rem 0.3rem 0.2rem 0.2rem; gap: 0.25rem; }")
+    && css.includes(".step-n { width: 1.2rem; height: 1.2rem; font-size: 0.75rem; }"));
+  const fakeC = { state: seed, t: (k) => STRINGS.en[k] ?? k, esc: (s) => String(s ?? ""), lang: "en" };
+  // Bill strip follows the selected client (was: always the first client).
+  const rossiStrip = stepArtHtml(fakeC, "bill", 1, { clientId: "c-rossi" });
+  check("fix4: bill sample strip follows the selected client (Rossi: 2 billable lines, $645)",
+    rossiStrip.includes("Maria Rossi") && rossiStrip.includes("2 billable lines") && rossiStrip.includes("$645")
+    && !rossiStrip.includes("Harpreet Singh"));
+  const defaultStrip = stepArtHtml(fakeC, "bill", 1);
+  check("fix4: bill sample strip with no selection still falls back to the first client (Singh)",
+    defaultStrip.includes("Harpreet Singh") && defaultStrip.includes("2 billable lines") && defaultStrip.includes("$1,250"));
+  // Bill Review shows no strip (same reason as the time wizard's round-3
+  // Review: a sample above the real summary reads as the bill's own values).
+  check("fix4: bill Review renders the art banner but no sample strip",
+    stepArtHtml(fakeC, "bill", 3, { clientId: "c-rossi", noSample: true }).includes("step-art")
+    && !stepArtHtml(fakeC, "bill", 3, { clientId: "c-rossi", noSample: true }).includes("sample-strip"));
+  check("fix4: bill steps 1–2 keep the (now selection-following) sample strip",
+    stepArtHtml(fakeC, "bill", 1, { clientId: "c-rossi" }).includes("sample-strip")
+    && stepArtHtml(fakeC, "bill", 2, { clientId: "c-rossi" }).includes("sample-strip"));
+  // Flow level: the strip in the rendered dialog follows d.clientId, and
+  // Review has no strip while the real summary names Rossi.
+  const today = iso(new Date());
+  const mockC = (s) => ({
+    state: s, save() {}, setFlash() {}, render() {},
+    t: (k) => STRINGS.en[k] ?? k, esc: (v) => String(v ?? ""), lang: "en", todayISO: () => today,
+    matterById: (id) => s.matters.find((m) => m.id === id),
+    contactById: (id) => s.contacts.find((c) => c.id === id),
+    userById: (id) => s.users.find((u) => u.id === id),
+    me: () => s.users[0],
+    statCard: (label, value, sub) => `<div class="stat"><span>${label}</span><strong>${value}</strong><span>${sub}</span></div>`,
+  });
+  openFlow("bill", { clientId: "c-rossi" });
+  flow.step = 2;
+  const billStep2 = flowHtml(mockC(seed));
+  check("fix4: bill step 2 dialog strip names the selected client (Rossi), not the first client",
+    billStep2.includes("Maria Rossi") && !billStep2.includes("Harpreet Singh"));
+  flow.step = 3;
+  const billReview = flowHtml(mockC(seed));
+  check("fix4: bill Review dialog has no sample strip and its summary names Rossi ($645)",
+    !billReview.includes("sample-strip") && billReview.includes("Maria Rossi") && billReview.includes("$645"));
   closeFlow();
 }
 

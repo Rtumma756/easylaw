@@ -106,6 +106,34 @@ await page.click("#wiz-next");
 await page.waitForTimeout(300);
 await overflow("Time wizard step 2");
 await clipped("Time wizard step 2");
+await page.selectOption("#wiz-category", "Research");
+await page.fill("#wiz-item", "390 sweep research");
+await page.click("#wiz-next");
+await page.waitForTimeout(300);
+await overflow("Time wizard step 3");
+await clipped("Time wizard step 3");
+await page.fill("#wiz-hours", "1");
+await page.click("#wiz-next");
+await page.waitForTimeout(300);
+await overflow("Time wizard step 4");
+await clipped("Time wizard step 4");
+// Round 4: the step bar overflowed here by ~30px and the active "Review"
+// label was half-cut ("Revi"). The generic clipped() helper skips the bar
+// (its overflow-x is auto), so assert the invariant directly: every step
+// label fully visible inside the bar, at Review.
+const barFit = await page.evaluate(() => {
+  const ol = document.querySelector("#wiz-overlay .wizard-steps");
+  if (!ol) return null;
+  const or = ol.getBoundingClientRect();
+  return { scrollW: ol.scrollWidth, clientW: ol.clientWidth,
+    labels: [...ol.querySelectorAll("li")].map((li) => {
+      const r = li.getBoundingClientRect();
+      return { text: li.innerText.replace(/\n/g, " "), ok: r.left >= or.left - 0.5 && r.right <= or.right + 0.5 };
+    }) };
+});
+check("390px time wizard Review: all four step labels fully visible (no cut-off)",
+  !!barFit && barFit.scrollW <= barFit.clientW && barFit.labels.length === 4 && barFit.labels.every((x) => x.ok),
+  JSON.stringify(barFit));
 await page.click("#wiz-cancel");
 await page.waitForTimeout(300);
 check("390px wizard cancels cleanly", await page.locator("#wiz-overlay").count() === 0);

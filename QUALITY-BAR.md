@@ -159,7 +159,7 @@ session; nothing was created, saved, sent, invited or paid there.
   Time & expenses, Invoices, Accounts, Docketing, Client updates, Reports,
   Create (+) remaining ten items, Start timer, Users/roles enforcement,
   Matters/Contacts create-edit, in-module connected-app links).
-  Suites: regression 250/250, DOM smoke 204/204, viewport-390 54/54, live probe (against the live deployment, incl. byte-identity of every served file).
+  Suites: regression 266/266, DOM smoke 242/242, viewport-390 59/59, live probe 80/80 (against the live deployment, incl. byte-identity of every served file).
 - **Calendar:** Month/Week/Day/List views; new event in Clio's field order
   (Title, All day, Start/End, Event type, Matter, Calendar, Location,
   Attendees, Description); calendars My, Firm, Tasks, Statute of
@@ -292,6 +292,25 @@ session; nothing was created, saved, sent, invited or paid there.
   git); the rows in the live browser came from stored browser state. The
   trust flows already reject amount 0 at validation (`errAmount`), so no
   new $0 rows can be created from the UI. Totals are unaffected.
+- **Step-bar label cut + bill sample stuck on the first client (fix round
+  4, Dec 5, 2026):** (1) the UAT saw "3 (no label)" on the time wizard's
+  Review step bar at 1920×1000 — that does NOT reproduce (the "Time" label
+  is in the DOM, has width and paints at 1920/1366/1280/1024, under DejaVu
+  Sans and under a 20px root font; the desktop bar has ~160px of slack).
+  The reproducible instance of the same defect is at 390px, where the bar
+  overflowed by ~30px and the active "Review" label was half-cut ("Revi");
+  the 390 sweep's generic clipped() helper skipped the bar because its
+  overflow-x is auto. Fix: the bar tightens below 480px (smaller gap,
+  font and step-number badge) so all four labels fit without scrolling;
+  the guard is an explicit all-labels-visible check in both browser
+  suites (1920 + 390, EN + FR), not the generic helper. (2) The New bill
+  sample strip always showed the FIRST client (Harpreet Singh) — after
+  selecting Maria Rossi it still read "Harpreet Singh / 0 billable lines
+  / $0" above a real summary of "Maria Rossi · 2 billable lines · $645".
+  The strip now follows the flow's selected client (`opts.clientId`
+  threaded through stepArtHtml; no selection yet → first client, as
+  before), and bill Review shows no strip — the real summary is directly
+  below (same reason as the time wizard's round-3 Review).
 - **DocketCA links (fix round, Dec 5, 2026):** the Why-panel link reads
   "Open DocketCA — deadline, rule and financial views" — it no longer
   promises a specific deadline, because DocketCA has no deep-link route

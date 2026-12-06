@@ -642,7 +642,12 @@ export function flowHtml(C) {
   }
   const maxStep = labels.length;
   const isLast = flow.step >= maxStep;
-  const art = stepArtHtml(C, flow.kind, flow.step);
+  // Round 4: the bill strip follows the flow's selected client (d.clientId),
+  // and Review (step 3) shows no strip — the real client/lines/total summary
+  // is directly below, so a sample above it would read as the bill's own
+  // figures (same reason as the time wizard's round-3 Review).
+  const art = stepArtHtml(C, flow.kind, flow.step,
+    flow.kind === "bill" ? { clientId: d.clientId, noSample: flow.step === 3 } : {});
   return `<div class="modal-overlay" id="flow-overlay"><div class="modal" role="dialog" aria-label="${C.esc(C.t(titleKey))}">
     <div class="modal-head"><h2>${C.esc(C.t(titleKey))}</h2><button id="flow-x" aria-label="${C.esc(C.t("close"))}">×</button></div>
     ${stepBar(C, labels, flow.step)}

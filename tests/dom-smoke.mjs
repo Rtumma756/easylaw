@@ -158,6 +158,21 @@ const review = await page.locator(".wizard-body").innerText();
 check("review shows duration, rate, amount and billing as Billable · Unbilled (never Invoiced at log time)", review.includes("2 h") && review.includes("$300/h") && review.includes("$600") && review.includes("Billable") && review.includes("Unbilled") && !review.includes("Invoiced"));
 check("review step shows no sample strip (the fixed 2 h / $600 sample read as the entry's own values)",
   (await page.locator("#wiz-overlay .sample-strip").count()) === 0);
+// Round 4: the UAT saw "3 (no label)" on this step bar at 1920x1000 — it
+// does not reproduce in this browser (the label paints at every width and
+// font tried), but the same bar DID cut the active "Review" label at 390px.
+// Guard the actual invariant: every step label fully visible at Review.
+const stepBarFit = await page.evaluate(() => {
+  const ol = document.querySelector("#wiz-overlay .wizard-steps");
+  if (!ol) return null;
+  const or = ol.getBoundingClientRect();
+  return [...ol.querySelectorAll("li")].map((li) => {
+    const r = li.getBoundingClientRect();
+    return { text: li.innerText.replace(/\n/g, " "), ok: r.left >= or.left - 0.5 && r.right <= or.right + 0.5 };
+  });
+});
+check("time wizard Review: all four step labels fully visible (Matter, Activity, Time, Review)",
+  !!stepBarFit && stepBarFit.length === 4 && stepBarFit.every((x) => x.ok), JSON.stringify(stepBarFit));
 await page.click("#wiz-confirm");
 await page.waitForTimeout(500);
 check("entry saved flash shows", (await page.locator(".flash").innerText()).includes("Time entry saved"));
@@ -581,6 +596,38 @@ await page.waitForTimeout(300);
 const billConfirm = await page.locator("#flow-confirm").boundingBox();
 check("New bill review: Confirm is inside the viewport at 1920x800",
   !!billConfirm && billConfirm.y >= 0 && billConfirm.y + billConfirm.height <= 800, JSON.stringify(billConfirm));
+await page.click("#flow-cancel");
+await page.waitForTimeout(300);
+
+// Round 4: the bill sample strip used to always show the FIRST client
+// (Harpreet Singh) — after selecting Maria Rossi it still read "Harpreet
+// Singh / 0 billable lines / $0" above a real summary of "Maria Rossi ·
+// 2 billable lines · $645". It must follow the selection, and Review shows
+// no strip (the real summary is directly below). Totals are NOT hardcoded:
+// earlier smoke steps save a Drafting entry for Rossi's matter, so the
+// live figures differ from the seed — assert the strip's total matches the
+// Review summary's total instead.
+await page.click('#view-invoices [data-action="open-flow"][data-flow="bill"]');
+await page.waitForTimeout(400);
+const billStrip = () => page.locator("#flow-overlay .sample-strip").innerText();
+await page.selectOption('select[data-f="clientId"]', "c-rossi");
+await page.waitForTimeout(300);
+const strip1 = await billStrip();
+check("bill step 1: sample strip follows the selected client (Maria Rossi, not Harpreet Singh)",
+  strip1.includes("Maria Rossi") && !strip1.includes("Harpreet Singh"), strip1);
+await page.click("#flow-next");
+await page.waitForTimeout(300);
+const strip2 = await billStrip();
+check("bill step 2: sample strip still follows the selected client (Rossi)",
+  strip2.includes("Maria Rossi") && !strip2.includes("Harpreet Singh"), strip2);
+await page.click("#flow-next");
+await page.waitForTimeout(300);
+check("bill Review: no sample strip (real summary directly below)",
+  (await page.locator("#flow-overlay .sample-strip").count()) === 0);
+const facts = await page.locator("#flow-overlay .facts").innerText();
+const money = (s) => (s.match(/\$[\d,]+/) || [])[0];
+check("bill Review: real summary names the selected client and its total matches the strip's total",
+  facts.includes("Maria Rossi") && money(facts) === money(strip1) && !!money(facts), `strip=${strip1} facts=${facts}`);
 await page.click("#flow-cancel");
 await page.waitForTimeout(300);
 

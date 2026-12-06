@@ -51,7 +51,13 @@ const ART = {
 
 // Sample chips per flow, computed from the ledger. The chip matching the
 // current step is highlighted so the strip also orients the user.
-function sampleChips(C, kind) {
+// Round 4: the bill strip follows opts.clientId (the flow's selected
+// client). It used to always show the FIRST client (Harpreet Singh) — after
+// his entries were billed that read "Harpreet Singh / 0 billable lines /
+// $0" on steps 2–3 even when Maria Rossi was selected and the real summary
+// showed "Maria Rossi · 2 billable lines · $645". No selection yet → first
+// client, as before.
+function sampleChips(C, kind, opts = {}) {
   const st = C.state;
   const firstMatter = st.matters[0];
   const firstClient = st.contacts.find((c) => c.role === "Client") || st.contacts[0];
@@ -65,15 +71,16 @@ function sampleChips(C, kind) {
       `${C.t(firstMatter.feeArrangement === "Hourly" ? "hourly" : firstMatter.feeArrangement === "Fixed fee" ? "fixedFee" : "contingency")}${firstMatter.hourlyRate ? ` · ${fmtCAD(firstMatter.hourlyRate)}${C.t("perHour")}` : ""}`];
   }
   if (kind === "bill") {
-    if (!firstClient) return [];
+    const client = (opts.clientId && st.contacts.find((c) => c.id === opts.clientId)) || firstClient;
+    if (!client) return [];
     let n = 0, total = 0;
-    for (const m of st.matters.filter((x) => x.client === firstClient.id)) {
+    for (const m of st.matters.filter((x) => x.client === client.id)) {
       for (const e of st.timeEntries.filter((x) => x.matterId === m.id)) {
         if ((e.status === "Unbilled" || (e.status === "Billable" && entryBilling(e) === "Unbilled")) && !e.byArrangement) { n++; total += entryDollars(e); }
       }
       for (const x of st.expenses.filter((x) => x.matterId === m.id && x.status === "Unbilled")) { n++; total += x.amount; }
     }
-    return [firstClient.name, `${n} ${C.t("billableLines")}`, fmtCAD(total)];
+    return [client.name, `${n} ${C.t("billableLines")}`, fmtCAD(total)];
   }
   if (kind === "task") {
     const tk = st.tasks[0];
@@ -84,8 +91,8 @@ function sampleChips(C, kind) {
   return [];
 }
 
-export function sampleStripHtml(C, kind, step) {
-  const chips = sampleChips(C, kind);
+export function sampleStripHtml(C, kind, step, opts = {}) {
+  const chips = sampleChips(C, kind, opts);
   if (!chips.length) return "";
   return `<div class="sample-strip"><span class="sample-label">${C.esc(C.t("sampleLabel"))}</span>${chips.map((c, i) =>
     `<span class="sample-chip${i === step - 1 ? " current" : ""}">${C.esc(c)}</span>`).join("")}</div>`;
@@ -100,5 +107,5 @@ export function stepArtHtml(C, kind, step, opts = {}) {
   const def = ART[kind];
   if (!def || step < 1 || step > def.length) return "";
   const [cls, scene, labelKey] = def[step - 1];
-  return `<div class="step-art ${cls}"><span class="art-glyph">${scene}</span><span class="art-chip">${C.esc(C.t(labelKey))}</span></div>${opts.noSample ? "" : sampleStripHtml(C, kind, step)}`;
+  return `<div class="step-art ${cls}"><span class="art-glyph">${scene}</span><span class="art-chip">${C.esc(C.t(labelKey))}</span></div>${opts.noSample ? "" : sampleStripHtml(C, kind, step, opts)}`;
 }

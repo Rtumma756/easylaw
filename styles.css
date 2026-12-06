@@ -182,6 +182,17 @@ main { max-width: 1080px; margin: 0 auto; padding: 0.5rem 1rem 3rem; }
   background: var(--surface-muted); font-size: 0.8rem; font-weight: 700;
 }
 .wizard-steps li.active .step-n { background: var(--accent); color: var(--on-accent); }
+/* Round 4: the 4-step time wizard's step bar overflowed by ~30px at 390px,
+   half-cutting the active "Review" label (the row scrolls horizontally by
+   design, so a cut label is only reachable by swiping). The desktop bar has
+   ~160px of slack and every label renders — the cut label was only ever
+   reproducible at phone widths. Tighten spacing below 480px so all four
+   labels fit without scrolling. */
+@media (max-width: 480px) {
+  .wizard-steps { gap: 0.25rem; font-size: 0.85rem; }
+  .wizard-steps li { padding: 0.2rem 0.3rem 0.2rem 0.2rem; gap: 0.25rem; }
+  .step-n { width: 1.2rem; height: 1.2rem; font-size: 0.75rem; }
+}
 .wizard-body { margin: 0.6rem 0; overflow-y: auto; overflow-x: hidden; min-height: 0; }
 .field { display: block; margin-bottom: 0.8rem; border: 0; padding: 0; }
 .field > select, .field > input:not([type="checkbox"]):not([type="radio"]), .field > textarea { display: block; width: 100%; margin-top: 0.25rem; }
