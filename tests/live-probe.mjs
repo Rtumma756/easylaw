@@ -88,8 +88,8 @@ check("fin.js served aggregates trust when the filter is All (no first-matter fa
   finJs.includes('mod.accMatter === "All"') && finJs.includes("retainerSummary(C.state.trustTx)"));
 check("fin.js served keeps the forecast value to weeks only with the date in the sub line",
   finJs.includes('${fc.expected.weeks} ${C.t("weeks")}`') && finJs.includes('C.t("depletes")'));
-check("fin.js served maps the address add-button to the addAddress key (no addAddresse)",
-  finJs.includes('addresses: "addAddress"') && !finJs.includes("addAddresse"));
+check("fin.js served maps the address add-button to the addAddress key (old computed key gone)",
+  finJs.includes('addresses: "addAddress"') && !finJs.includes('key.slice(1, -1)'));
 const financeJs = (await get("/finance.js")).text;
 check("finance.js served logs billable entries as Unbilled (never Invoiced at log time)",
   financeJs.includes('billing: finalStatus === "Billable" ? "Unbilled"'));
