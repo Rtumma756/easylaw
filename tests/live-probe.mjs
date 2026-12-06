@@ -82,7 +82,7 @@ for (const url of ["https://docketca.vercel.app", "https://legal-help-app.vercel
 // contact-email wrap, DocketCA Why link.
 const stylesCss = (await get("/styles.css")).text;
 check("styles.css served caps the modal to the viewport with a scrolling body (footer always visible)",
-  stylesCss.includes("max-height: calc(100vh - 4rem)") && stylesCss.includes("overflow-y: auto; min-height: 0;"));
+  stylesCss.includes("max-height: calc(100vh - 4rem)") && stylesCss.includes("overflow-y: auto; overflow-x: hidden; min-height: 0;"));
 check("styles.css served makes textareas full-width block fields",
   stylesCss.includes(".field > textarea"));
 check("styles.css served wraps long tokens in .facts dd (contact emails)",
