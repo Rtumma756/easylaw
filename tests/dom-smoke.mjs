@@ -1,0 +1,126 @@
+// EasyLaw headless DOM smoke test — loads the shell in Chromium, exercises
+// the shipped views (Today + tabs, Matters list + detail, Contacts, Manage,
+// search, EN/FR, profile switch), fails on console errors or missing renders.
+// Run: node tests/dom-smoke.mjs
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require("/home/hatch/workspace/ad-maker/node_modules/playwright");
+const ROOT = path.resolve(import.meta.dirname, "..");
+const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+
+const server = http.createServer((req, res) => {
+  const p = path.join(ROOT, decodeURIComponent(req.url.split("?")[0]).replace(/^\/+/, "") || "index.html");
+  if (!p.startsWith(ROOT) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) { res.writeHead(404); return res.end(); }
+  res.writeHead(200, { "content-type": MIME[path.extname(p)] || "application/octet-stream" });
+  fs.createReadStream(p).pipe(res);
+});
+await new Promise((r) => server.listen(0, r));
+const base = `http://127.0.0.1:${server.address().port}`;
+
+let pass = 0, fail = 0;
+const check = (name, cond, extra = "") => {
+  if (cond) { pass++; console.log(`  PASS ${name}`); } else { fail++; console.log(`  FAIL ${name} ${extra}`); }
+};
+
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+const errors = [];
+page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+page.on("pageerror", (e) => errors.push(String(e)));
+
+await page.goto(base + "/", { waitUntil: "networkidle" });
+await page.waitForTimeout(500);
+
+// Today renders with greeting, tabs, agenda and computed figures.
+check("Today view renders", await page.locator("#view-today").count() === 1);
+const h1 = await page.locator("#view-today h1").innerText();
+check("greeting shows the current user", /Good (morning|afternoon|evening), A\. Tremblay/.test(h1), h1);
+check("Today tabs present (Priorities / Your tasks / Notifications)",
+  (await page.locator(".today-tabs button").allInnerTexts()).join("|") === "Priorities|Your tasks|Notifications");
+check("Priorities tab lists the overdue task", (await page.locator("#today-tab-panel").innerText()).includes("Order title search"));
+check("Today shows unbilled $3,600", (await page.locator("#view-today").innerText()).includes("$3,600"));
+check("Today shows outstanding $7,000", (await page.locator("#view-today").innerText()).includes("$7,000"));
+check("Today shows trust balance $7,000", (await page.locator("#view-today").innerText()).includes("$7,000"));
+check("Today's agenda lists today's events", (await page.locator("#view-today").innerText()).includes("Case conference"));
+check("demo banner on Today", (await page.locator(".demo-banner").innerText()).includes("Demo prototype"));
+check("nav lists Today, Matters, Contacts, Manage only",
+  (await page.locator(".module-nav a").allInnerTexts()).join("|") === "Today|Matters|Contacts|Manage");
+
+// Your tasks tab: current user (Tremblay) has tasks.
+await page.click('[data-today-tab="tasks"]');
+await page.waitForTimeout(300);
+check("Your tasks tab lists Tremblay's tasks", (await page.locator("#today-tab-panel").innerText()).includes("Call client re: support figures"));
+// Notifications tab: honest empty state (audit is empty in the seed).
+await page.click('[data-today-tab="notifications"]');
+await page.waitForTimeout(300);
+check("Notifications tab shows honest empty state", (await page.locator("#today-tab-panel").innerText()).includes("No notifications yet."));
+
+// Matters list + detail.
+await page.click('[data-nav="matters"]');
+await page.waitForTimeout(400);
+check("Matters list renders 4 matters", (await page.locator("#view-matters tbody tr").count()) === 4);
+check("Matters list shows Singh v. Maple Developments", (await page.locator("#view-matters").innerText()).includes("Singh v. Maple Developments"));
+await page.click('a[href="#/matter/m-0147"]');
+await page.waitForTimeout(400);
+const detail = await page.locator("#view-matter-detail").innerText();
+check("Matter detail renders", await page.locator("#view-matter-detail").count() === 1);
+check("Matter detail shows billed $6,600", detail.includes("$6,600"));
+check("Matter detail shows budget remaining $13,400", detail.includes("$13,400"));
+check("Matter detail shows trust balance $3,000", detail.includes("$3,000"));
+check("Matter detail shows time entries + deadlines + invoices", detail.includes("Time entries") && detail.includes("Deadlines") && detail.includes("Invoices"));
+check("Matter detail shows documents note (metadata only)", detail.includes("Document records only"));
+
+// Contacts.
+await page.click('[data-nav="contacts"]');
+await page.waitForTimeout(400);
+check("Contacts list renders 6 contacts", (await page.locator("#view-contacts .contact-card").count()) === 6);
+check("Contacts show linked matters", (await page.locator("#view-contacts").innerText()).includes("M-2026-0147"));
+
+// Manage: Connected apps.
+await page.click('[data-nav="manage"]');
+await page.waitForTimeout(400);
+check("Manage view renders", await page.locator("#view-manage").count() === 1);
+check("Connected apps section present", await page.locator("#connected-apps").count() === 1);
+check("DocketCA link href + target", await page.evaluate(() => {
+  const a = [...document.querySelectorAll("#connected-apps a")].find((x) => x.href === "https://docketca.vercel.app/");
+  return !!a && a.target === "_blank";
+}));
+check("Legal Help link href + target", await page.evaluate(() => {
+  const a = [...document.querySelectorAll("#connected-apps a")].find((x) => x.href === "https://legal-help-app.vercel.app/");
+  return !!a && a.target === "_blank";
+}));
+
+// Search: matters, contacts, deadlines.
+await page.fill("#search-box", "Singh");
+await page.waitForTimeout(500);
+check("search 'Singh' finds the matter", (await page.locator("#view-search").innerText()).includes("Singh v. Maple Developments"));
+await page.fill("#search-box", "mediation");
+await page.waitForTimeout(500);
+check("search 'mediation' finds the deadline", (await page.locator("#view-search").innerText()).includes("Mediation session"));
+await page.fill("#search-box", "zzznomatch");
+await page.waitForTimeout(500);
+check("search with no match shows honest empty state", (await page.locator("#view-search").innerText()).includes("No matches"));
+
+// EN/FR toggle + profile switcher.
+await page.goto(base + "/#/today", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+await page.click("#lang-fr");
+await page.waitForTimeout(400);
+check("FR toggle translates nav", (await page.locator(".module-nav a").first().innerText()) === "Aujourd'hui");
+check("FR toggle translates greeting", /Bon(jour| après-midi|soir), A\. Tremblay/.test(await page.locator("#view-today h1").innerText()));
+await page.click("#lang-en");
+await page.waitForTimeout(300);
+await page.selectOption("#profile-select", "u-patel");
+await page.waitForTimeout(400);
+check("profile switch changes the greeting name", (await page.locator("#view-today h1").innerText()).includes("J. Patel"));
+
+check("zero console errors", errors.length === 0, errors.join(" | ").slice(0, 500));
+
+await browser.close();
+server.close();
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

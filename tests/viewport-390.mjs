@@ -1,0 +1,83 @@
+// EasyLaw 390px sweep — Today + Matters at a 390px viewport.
+// Fails on horizontal overflow or on clipped/truncated content the user
+// cannot read. Run: node tests/viewport-390.mjs
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require("/home/hatch/workspace/ad-maker/node_modules/playwright");
+const ROOT = path.resolve(import.meta.dirname, "..");
+const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+
+const server = http.createServer((req, res) => {
+  const p = path.join(ROOT, decodeURIComponent(req.url.split("?")[0]).replace(/^\/+/, "") || "index.html");
+  if (!p.startsWith(ROOT) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) { res.writeHead(404); return res.end(); }
+  res.writeHead(200, { "content-type": MIME[path.extname(p)] || "application/octet-stream" });
+  fs.createReadStream(p).pipe(res);
+});
+await new Promise((r) => server.listen(0, r));
+const base = `http://127.0.0.1:${server.address().port}`;
+
+let pass = 0, fail = 0;
+const check = (name, cond, extra = "") => {
+  if (cond) { pass++; console.log(`  PASS ${name}`); } else { fail++; console.log(`  FAIL ${name} ${extra}`); }
+};
+
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+const errors = [];
+page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+page.on("pageerror", (e) => errors.push(String(e)));
+
+await page.goto(base + "/", { waitUntil: "networkidle" });
+await page.waitForTimeout(500);
+
+const overflow = async (name) => {
+  const sw = await page.evaluate(() => document.documentElement.scrollWidth);
+  check(`390px ${name}: no horizontal overflow`, sw <= 390, `scrollWidth ${sw}`);
+};
+const clipped = async (name) => {
+  const bad = await page.evaluate(() => {
+    const out = [];
+    document.querySelectorAll("h1, h2, h3, p, li, td, th, .stat-value, .stat-label, a, button, dt, dd").forEach((el) => {
+      if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== "auto") {
+        out.push(`${el.tagName} "${el.textContent.slice(0, 40)}"`);
+      }
+    });
+    return out;
+  });
+  check(`390px ${name}: no clipped text`, bad.length === 0, bad.slice(0, 5).join(" | "));
+};
+
+await overflow("Today");
+await clipped("Today");
+check("390px Today: stat values legible", await page.locator(".stat-value").first().isVisible());
+
+await page.click('[data-nav="matters"]');
+await page.waitForTimeout(400);
+await overflow("Matters");
+await clipped("Matters");
+
+await page.click('a[href="#/matter/m-0147"]');
+await page.waitForTimeout(400);
+await overflow("Matter detail");
+await clipped("Matter detail");
+
+await page.click('[data-nav="contacts"]');
+await page.waitForTimeout(400);
+await overflow("Contacts");
+await clipped("Contacts");
+
+await page.click('[data-nav="manage"]');
+await page.waitForTimeout(400);
+await overflow("Manage");
+await clipped("Manage");
+
+check("zero console errors at 390px", errors.length === 0, errors.join(" | ").slice(0, 300));
+
+await browser.close();
+server.close();
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

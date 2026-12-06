@@ -1,0 +1,262 @@
+// EasyLaw regression suite — engine math, seed reconciliation, trust
+// separation, permissions, links, i18n, Clio-map naming.
+// Run: node tests/regression.mjs   (no dependencies)
+import fs from "node:fs";
+import {
+  computeDeadline, computeDaysBefore, computeLimitation, buildChart,
+  buildLimitation, iso, parseISO,
+} from "../rules.js";
+import { STRINGS } from "../i18n.js";
+import { buildSeed, matterFinance, firmTotals, SEED_VERSION } from "../seed.js";
+import {
+  summarizeFinance, summarizeFinanceFull, avgWeeklyFees, forecastRunway,
+  retainerSummary, RATES, entryDollars, entryBilling, buildTimeEntry,
+  findOverlap, fmtCAD, fmtHours,
+} from "../finance.js";
+import { canDo, LAWYER_ONLY_ACTIONS, roleLabelKey, canEditEntry } from "../permissions.js";
+
+let pass = 0, fail = 0;
+function check(name, cond, extra = "") {
+  if (cond) { pass++; console.log(`  PASS ${name}`); }
+  else { fail++; console.log(`  FAIL ${name} ${extra}`); }
+}
+const eq = (a, b) => a === b;
+
+const appJs = fs.readFileSync(new URL("../app.js", import.meta.url), "utf-8");
+const i18nJs = fs.readFileSync(new URL("../i18n.js", import.meta.url), "utf-8");
+const seed = buildSeed();
+
+// ---- 1. Rule 3.01 engine spot-checks (adapted from DocketCA) ----
+{
+  const r = computeDeadline(parseISO("2026-01-05"), 20, "ON"); // Mon trigger
+  check("3.01 20d from Mon Jan 5 2026 -> Mon Jan 26 (25th is Sunday)", eq(iso(r.date), "2026-01-26"), `got ${iso(r.date)}`);
+  check("3.01 steps explain exclude-first/include-last", r.steps.some((s) => /Exclude the first day/.test(s)));
+}
+{
+  const r = computeDeadline(parseISO("2026-01-02"), 7, "ON"); // Fri trigger
+  check("3.01 7d from Fri Jan 2 2026 -> Tue Jan 13 (weekends skipped)", eq(iso(r.date), "2026-01-13"), `got ${iso(r.date)}`);
+  check("3.01 short period skips Saturday+Sunday", r.holidaysSkipped.some((h) => h.name === "Saturday"));
+}
+{
+  const r = computeDeadline(parseISO("2026-01-05"), 20, "ON", "17:30");
+  check("deemed service after 4pm -> deemed Jan 6", r.deemed && eq(iso(r.deemed), "2026-01-06"), `got ${r.deemed && iso(r.deemed)}`);
+}
+{
+  const r = computeLimitation(parseISO("2024-12-06"), 2, "ON");
+  check("2y limitation from Dec 6 2024 -> Mon Dec 7 2026 (6th is Sunday)", eq(iso(r.date), "2026-12-07"), `got ${iso(r.date)}`);
+}
+{
+  const chart = buildChart("ON", { date: "2026-01-05", time: "12:00", event: "Service" });
+  check("ON chart has 4 lines", chart.length === 4, `got ${chart.length}`);
+  const byId = Object.fromEntries(chart.map((c) => [c.lineId, c]));
+  check("ON defence 20d -> Jan 26", byId["on-defence"].dateISO === "2026-01-26", `got ${byId["on-defence"].dateISO}`);
+  check("ON reply depends on defence (+10d)", byId["on-reply"].dateISO === "2026-02-05", `got ${byId["on-reply"].dateISO}`);
+}
+
+// ---- 2. Seed shape ----
+check("seed version is 1", seed.version === 1 && SEED_VERSION === 1);
+check("4 matters", seed.matters.length === 4, `got ${seed.matters.length}`);
+check("6 contacts (4 clients + opposing counsel + 1 company)", seed.contacts.length === 6, `got ${seed.contacts.length}`);
+check("12 time entries", seed.timeEntries.length === 12, `got ${seed.timeEntries.length}`);
+check("5 invoices", seed.invoices.length === 5, `got ${seed.invoices.length}`);
+check("3 payments", seed.payments.length === 3, `got ${seed.payments.length}`);
+check("6 trust transactions", seed.trustTx.length === 6, `got ${seed.trustTx.length}`);
+check("2 expenses", seed.expenses.length === 2, `got ${seed.expenses.length}`);
+check("4 events (2 court dates, 1 meeting, 1 filing)",
+  seed.events.length === 4
+  && seed.events.filter((e) => e.kind === "Court date").length === 2
+  && seed.events.filter((e) => e.kind === "Meeting").length === 1
+  && seed.events.filter((e) => e.kind === "Filing").length === 1);
+check("5 tasks (1 overdue, 1 done)", seed.tasks.length === 5
+  && seed.tasks.filter((x) => x.status === "Done").length === 1
+  && seed.tasks.filter((x) => x.status === "Open" && x.dueDate < iso(new Date())).length === 1);
+check("8 documents (2 per matter)", seed.documents.length === 8, `got ${seed.documents.length}`);
+check("4 client updates (1 draft per matter)", seed.clientUpdates.length === 4
+  && seed.clientUpdates.every((u) => u.status === "Draft" && u.bodyEN && u.bodyFR));
+check("each matter has an ON chart + 1 manual deadline",
+  seed.matters.every((m) => {
+    const dls = seed.deadlines.filter((x) => x.matterId === m.id);
+    return dls.filter((x) => x.source === "chart").length === 4 && dls.filter((x) => x.source === "manual").length === 1;
+  }));
+check("chart deadlines match engine recomputation from the trigger",
+  seed.matters.every((m) => {
+    const fresh = buildChart(m.jur, m.trigger, new Set(), "en");
+    return fresh.every((f) => seed.deadlines.some((x) => x.matterId === m.id && x.lineId === f.lineId && x.date === f.dateISO));
+  }));
+check("2 events + 1 task due today (Today view never empty)",
+  seed.events.filter((e) => e.date === iso(new Date())).length === 2
+  && seed.tasks.filter((x) => x.dueDate === iso(new Date()) && x.status === "Open").length === 1);
+
+// ---- 3. Per-matter reconciliation (spec seed table, every line) ----
+const fin = {};
+for (const m of seed.matters) fin[m.id] = matterFinance(seed, m);
+{
+  const f = fin["m-0147"];
+  check("M-0147 billed 6,600", f.billed === 6600, `got ${f.billed}`);
+  check("M-0147 unbilled 1,000", f.unbilled === 1000, `got ${f.unbilled}`);
+  check("M-0147 hours 23", f.hours === 23, `got ${f.hours}`);
+  check("M-0147 remaining 13,400 (33%)", f.remaining === 13400 && f.pct === 33, `got ${f.remaining} ${f.pct}%`);
+  check("M-0147 collected 2,000 / outstanding 4,600", f.collected === 2000 && f.outstanding === 4600, `got ${f.collected}/${f.outstanding}`);
+  check("M-0147 trust 3,000 (5,000 - 2,000)", f.trust.balance === 3000 && f.trust.received === 5000 && f.trust.used === 2000);
+  check("M-0147 time lines price by activity rate", f.entries.find((e) => e.category === "Research").hours === 10 && entryDollars(f.entries.find((e) => e.category === "Research")) === 3000);
+}
+{
+  const f = fin["m-0151"];
+  check("M-0151 billed 3,500 (fixed fee invoiced)", f.billed === 3500 && f.fixedFeeInvoiced === 3500, `got ${f.billed}`);
+  check("M-0151 unbilled 0, hours 0 (time non-billable by arrangement)", f.unbilled === 0 && f.hours === 0, `got ${f.unbilled}/${f.hours}`);
+  check("M-0151 remaining 0 (100%)", f.remaining === 0 && f.pct === 100, `got ${f.remaining} ${f.pct}%`);
+  check("M-0151 collected 3,500 / outstanding 0", f.collected === 3500 && f.outstanding === 0);
+  check("M-0151 trust 1,500 (2,000 - 500)", f.trust.balance === 1500);
+  check("M-0151 time entries are $0 by arrangement", f.entries.every((e) => e.status === "Non-billable" && entryDollars(e) === 0));
+}
+{
+  const f = fin["m-0155"];
+  check("M-0155 billed 4,400", f.billed === 4400, `got ${f.billed}`);
+  check("M-0155 unbilled 600", f.unbilled === 600, `got ${f.unbilled}`);
+  check("M-0155 hours 16", f.hours === 16, `got ${f.hours}`);
+  check("M-0155 remaining 3,600 (55%)", f.remaining === 3600 && f.pct === 55, `got ${f.remaining} ${f.pct}%`);
+  check("M-0155 collected 2,000 / outstanding 2,400", f.collected === 2000 && f.outstanding === 2400);
+  check("M-0155 trust 2,500 (4,000 - 1,500)", f.trust.balance === 2500);
+}
+{
+  const f = fin["m-0160"];
+  check("M-0160 billed 0, budget 0, pct 0 (no fee budget)", f.billed === 0 && f.pct === 0, `got ${f.billed} ${f.pct}%`);
+  check("M-0160 unbilled 2,000, hours 6", f.unbilled === 2000 && f.hours === 6, `got ${f.unbilled}/${f.hours}`);
+  check("M-0160 collected 0 / outstanding 0", f.collected === 0 && f.outstanding === 0);
+  check("M-0160 trust 0 (none)", f.trust.balance === 0 && f.trust.received === 0);
+}
+
+// ---- 4. Firm totals (spec) ----
+{
+  const t = firmTotals(seed);
+  check("firm billed 14,500", t.billed === 14500, `got ${t.billed}`);
+  check("firm unbilled time 3,600", t.unbilled === 3600, `got ${t.unbilled}`);
+  check("firm total work value 18,100", t.totalWorkValue === 18100, `got ${t.totalWorkValue}`);
+  check("firm recorded hours 45", t.recordedHours === 45, `got ${t.recordedHours}`);
+  check("firm total hours 52 (incl. 7 non-billable)", t.totalHours === 52 && t.nonBillHours === 7, `got ${t.totalHours}/${t.nonBillHours}`);
+  check("firm utilization 87%", t.utilization === 87, `got ${t.utilization}`);
+  check("firm collected 7,500", t.collected === 7500, `got ${t.collected}`);
+  check("firm outstanding 7,000", t.outstanding === 7000, `got ${t.outstanding}`);
+  check("firm invoiced 14,500 = collected + outstanding", t.invoiced === 14500 && t.invoiced === t.collected + t.outstanding, `got ${t.invoiced}`);
+  check("payments total equals collected", t.paymentsTotal === t.collected, `got ${t.paymentsTotal}`);
+  check("firm trust received 11,000 / used 4,000 / balance 7,000",
+    t.trust.received === 11000 && t.trust.used === 4000 && t.trust.balance === 7000,
+    `got ${t.trust.received}/${t.trust.used}/${t.trust.balance}`);
+  check("per-matter billed sums to firm billed",
+    seed.matters.reduce((a, m) => a + matterFinance(seed, m).billed, 0) === t.billed);
+  check("per-matter trust balances sum to firm trust balance",
+    seed.matters.reduce((a, m) => a + matterFinance(seed, m).trust.balance, 0) === t.trust.balance);
+}
+
+// ---- 5. Ledger identities (per matter, via finance.js directly) ----
+for (const m of seed.matters) {
+  const entries = seed.timeEntries.filter((e) => e.matterId === m.id);
+  const s = summarizeFinance(entries, m.budget, 0);
+  check(`${m.number}: billed + unbilled = total work value (time)`, s.billed + s.unbilled === s.total);
+  check(`${m.number}: category hours sum to recorded hours`,
+    Object.values(s.byCat).reduce((a, c) => a + c.hours, 0) === s.hours);
+  check(`${m.number}: hours = billed + unbilled hours`, s.hours === s.billedHours + s.unbilledHours);
+}
+check("invoice totals equal their billable line amounts (except fixed-fee INV-003)",
+  seed.invoices.every((inv) => {
+    if (inv.fixedFee) return inv.total === inv.fixedFee;
+    return inv.total === inv.lines.reduce((a, id) => {
+      const e = seed.timeEntries.find((x) => x.id === id);
+      return a + (e ? entryDollars(e) : 0);
+    }, 0);
+  }));
+check("every Paid invoice has a matching payment", seed.invoices.filter((i) => i.status === "Paid").every((i) => seed.payments.some((p) => p.invoiceId === i.id && p.amount === i.total)));
+
+// ---- 6. Trust separation (hard rule) ----
+check("trust never enters billed", firmTotals(seed).billed === 14500 && firmTotals(seed).trust.balance === 7000);
+check("trust never enters collected/outstanding", firmTotals(seed).collected + firmTotals(seed).outstanding === 14500);
+check("trust never enters budget remaining", seed.matters.every((m) => matterFinance(seed, m).remaining === m.budget - matterFinance(seed, m).billed));
+check("no trustTx type other than Received/Used/Replenished", seed.trustTx.every((x) => ["Received", "Used", "Replenished"].includes(x.type)));
+check("retainerSummary: received - used = balance", (() => {
+  const r = retainerSummary(seed.trustTx);
+  return r.balance === r.received - r.used;
+})());
+
+// ---- 7. Finance engine spot-checks ----
+check("RATES: Research 300, Court prep 400, Client comm 250, Drafting 400, Admin 200",
+  RATES.Research === 300 && RATES["Court prep"] === 400 && RATES["Client comm"] === 250 && RATES.Drafting === 400 && RATES.Admin === 200);
+check("entryDollars: Non-billable is $0", entryDollars({ status: "Non-billable", category: "Research", hours: 5 }) === 0);
+check("entryBilling: Billable without billing -> Invoiced", entryBilling({ status: "Billable" }) === "Invoiced");
+check("buildTimeEntry rejects future date", buildTimeEntry({ matter: seed.matters[0], category: "Research", item: "x", date: "2999-01-01", durationMin: 60, owner: "u-tremblay", today: iso(new Date()) }).ok === false);
+check("buildTimeEntry rejects end before start", buildTimeEntry({ matter: seed.matters[0], category: "Research", item: "x", date: iso(new Date()), startMin: 600, endMin: 540, owner: "u-tremblay" }).ok === false);
+check("buildTimeEntry: fixed-fee matter time is Non-billable by arrangement",
+  (() => {
+    const r = buildTimeEntry({ matter: seed.matters[1], category: "Research", item: "x", date: iso(new Date()), durationMin: 60, owner: "u-patel" });
+    return r.ok && r.entry.status === "Non-billable" && r.entry.byArrangement === "Fixed fee";
+  })());
+check("findOverlap warns on overlapping same-day ranges",
+  findOverlap(
+    [{ owner: "u-tremblay", date: "2026-12-05", startMin: 600, endMin: 660 }],
+    { owner: "u-tremblay", date: "2026-12-05", startMin: 630, endMin: 700 }) !== null);
+check("fmtCAD rounds and formats", fmtCAD(14500) === "$14,500");
+check("fmtHours trims .0", fmtHours(23) === "23 h" && fmtHours(1.5) === "1.5 h");
+check("forecastRunway: no burn -> null", forecastRunway(1000, 0).expected === null);
+check("avgWeeklyFees: no billable -> 0", avgWeeklyFees([]) === 0);
+
+// ---- 8. Permissions ----
+check("lawyer-only actions are the four", LAWYER_ONLY_ACTIONS.length === 4
+  && ["approveReplenishment", "verifyCritical", "acceptRuleChange", "approveSuggestion"].every((a) => LAWYER_ONLY_ACTIONS.includes(a)));
+check("clerk blocked from lawyer-only actions", LAWYER_ONLY_ACTIONS.every((a) => canDo("Law Clerk", a) === false));
+check("lawyer can do lawyer-only actions", LAWYER_ONLY_ACTIONS.every((a) => canDo("Lawyer", a) === true));
+check("clerk can do working flows", canDo("Law Clerk", "addMatter") === true);
+check("lawyer edits any entry; others only their own",
+  canEditEntry("Lawyer", "u-patel", "u-tremblay") === true
+  && canEditEntry("Paralegal", "u-patel", "u-patel") === true
+  && canEditEntry("Paralegal", "u-tremblay", "u-patel") === false);
+check("roleLabelKey maps all seed roles", ["Lawyer", "Paralegal", "Law Clerk"].every((r) => roleLabelKey(r)));
+
+// ---- 9. Connected apps links (Settings/Manage view, §15) ----
+check("DocketCA link present with exact href + target=_blank",
+  appJs.includes('href="https://docketca.vercel.app" target="_blank"'));
+check("Legal Help link present with exact href + target=_blank",
+  appJs.includes('href="https://legal-help-app.vercel.app" target="_blank"'));
+check("links are labelled with destination + what it does (not bare URLs)",
+  appJs.includes("docketca.vercel.app") && appJs.includes("legal-help-app.vercel.app")
+  && i18nJs.includes("docketcaDesc") && i18nJs.includes("legalHelpDesc"));
+
+// ---- 10. i18n coverage (shell keys, EN + FR) ----
+{
+  const enKeys = Object.keys(STRINGS.en).sort();
+  const frKeys = Object.keys(STRINGS.fr).sort();
+  check("EN and FR have identical key sets", JSON.stringify(enKeys) === JSON.stringify(frKeys),
+    `en-only: ${enKeys.filter((k) => !frKeys.includes(k))} fr-only: ${frKeys.filter((k) => !enKeys.includes(k))}`);
+  check("no empty translations", Object.values(STRINGS.en).every((v) => typeof v === "string" && v.trim().length > 0)
+    && Object.values(STRINGS.fr).every((v) => typeof v === "string" && v.trim().length > 0));
+  check("FR differs from EN on the keys that must differ (greeting, banner, connected-apps copy)",
+    ["greetingMorning", "greetingEvening", "demoBanner", "connectedAppsIntro", "docketcaDesc", "legalHelpDesc", "todaysAgenda", "navToday"].every((k) => STRINGS.en[k] !== STRINGS.fr[k]));
+  for (const k of ["navToday", "navMatters", "navContacts", "navManage", "today", "greetingMorning", "greetingAfternoon", "greetingEvening", "priorities", "yourTasks", "notifications", "todaysAgenda", "demoBanner", "connectedApps", "docketcaDesc", "legalHelpDesc"]) {
+    check(`i18n key present: ${k}`, k in STRINGS.en && k in STRINGS.fr);
+  }
+}
+
+// ---- 11. Clio map alignment (names + deliberate exclusions) ----
+check("shell uses Today, not Dashboard, as the module name",
+  !("navDashboard" in STRINGS.en) && "navToday" in STRINGS.en && appJs.includes('id: "today"'));
+check("shell uses Manage, not Settings, as the nav name",
+  !("navSettings" in STRINGS.en) && "navManage" in STRINGS.en);
+check("no Grow / Work upsell in the shell (code, comments stripped)", (() => {
+  const strip = (s) => s.replace(/\/\/.*$/gm, "");
+  return !/Grow|Online payments/.test(strip(appJs)) && !/Grow|Online payments/.test(strip(i18nJs));
+})());
+check("nav order is Clio order (Today, Matters, Contacts, Manage as built)",
+  (() => {
+    const ids = [...appJs.matchAll(/\{ id: "(\w+)", key: "nav\w+", href: "#\/\w+", built: (true|false) \}/g)].map((m) => [m[1], m[2] === "true"]);
+    const built = ids.filter(([, b]) => b).map(([id]) => id);
+    return JSON.stringify(built) === JSON.stringify(["today", "matters", "contacts", "manage"])
+      && JSON.stringify(ids.map(([id]) => id)) === JSON.stringify(["today", "calendar", "inbox", "matters", "contacts", "documents", "manage"]);
+  })());
+check("unbuilt nav items exist for Agent 2 (Calendar, Inbox, Documents)",
+  appJs.includes('id: "calendar"') && appJs.includes('id: "inbox"') && appJs.includes('id: "documents"'));
+{
+  const qb = fs.readFileSync(new URL("../QUALITY-BAR.md", import.meta.url), "utf-8");
+  check("QUALITY-BAR records Clio alignment (adopted + not adopted)", qb.includes("Clio map alignment") && qb.includes("Deliberately not adopted"));
+  check("QUALITY-BAR carries the Clio open item", qb.includes("Clio trial flows"));
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
