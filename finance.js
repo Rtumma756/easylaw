@@ -12,6 +12,25 @@ export const RATES = {
 export const CATEGORIES = ["Research", "Court prep", "Client comm", "Drafting", "Admin"];
 export const SHORT_LABELS = { Research: "Research", "Court prep": "Court", "Client comm": "Client", Drafting: "Drafting", Admin: "Admin" };
 
+// Custom categories live on state as {name, rate} objects (older stored
+// state may hold plain strings — readers accept both, and loadState
+// migrates them). Round 6: the wizard used to read only the hardcoded
+// CATEGORIES, so a category added via Manage categories never appeared in
+// Step 2 even though the Time page listed it. Every category list now
+// goes through allCategories(state) — one source of truth.
+export function customCategoryObjects(state) {
+  return (state.customCategories || []).map((c) =>
+    typeof c === "object" && c ? { name: String(c.name || ""), rate: Number(c.rate) || 0 } : { name: String(c), rate: 0 })
+    .filter((c) => c.name);
+}
+export function allCategories(state) {
+  return [...CATEGORIES.map((name) => ({ name, rate: RATES[name] })), ...customCategoryObjects(state)];
+}
+export function categoryRate(state, name) {
+  if (name in RATES) return RATES[name];
+  return customCategoryObjects(state).find((c) => c.name === name)?.rate || 0;
+}
+
 // An entry may carry an explicit rate + rateSource (Activity | Matter |
 // Custom) — the wizard stores both. entryDollars prefers the stored rate
 // and falls back to the activity rate table, so entries without a stored
@@ -31,15 +50,18 @@ export function summarizeFinance(entries, budget, trust) {
   // category breakdown always sums to the recorded-hours stat: the stat
   // excludes non-billable time, so the breakdown must too.
   for (const c of CATEGORIES) byCat[c] = { hours: 0, dollars: 0, billed: 0, unbilled: 0, nonBillHours: 0 };
+  // A custom-category entry has no pre-built bucket — lazy-init it, or the
+  // first such entry would crash on byCat[e.category].hours (round 6).
+  const bucket = (c) => (byCat[c] ||= { hours: 0, dollars: 0, billed: 0, unbilled: 0, nonBillHours: 0 });
   let billed = 0, billedHours = 0, unbilled = 0, unbilledHours = 0, nonBillHours = 0;
   for (const e of entries) {
     const d = entryDollars(e);
-    if (e.status !== "Non-billable") byCat[e.category].hours += e.hours;
-    else byCat[e.category].nonBillHours += e.hours;
-    byCat[e.category].dollars += d;
+    if (e.status !== "Non-billable") bucket(e.category).hours += e.hours;
+    else bucket(e.category).nonBillHours += e.hours;
+    bucket(e.category).dollars += d;
     const b = entryBilling(e);
-    if (e.status === "Billable" && (b === "Paid" || b === "Invoiced")) { billed += d; billedHours += e.hours; byCat[e.category].billed += d; }
-    else if (e.status === "Unbilled" || (e.status === "Billable" && b === "Unbilled")) { unbilled += d; unbilledHours += e.hours; byCat[e.category].unbilled += d; }
+    if (e.status === "Billable" && (b === "Paid" || b === "Invoiced")) { billed += d; billedHours += e.hours; bucket(e.category).billed += d; }
+    else if (e.status === "Unbilled" || (e.status === "Billable" && b === "Unbilled")) { unbilled += d; unbilledHours += e.hours; bucket(e.category).unbilled += d; }
     else { nonBillHours += e.hours; }
   }
   const total = billed + unbilled;
@@ -98,9 +120,11 @@ export function entryStatusKey(e) {
 // single $300/h rate — $300/h is the Research rate (Chen's largest
 // activity block, 12.5 h / $3,750); Court prep and Drafting are $400/h,
 // Client comm $250/h, Admin $200/h.
-export function buildTimeEntry({ matter, category, item, date, startMin, endMin, durationMin, owner, status, today, rateOption = "activity", customRate = null }) {
+export function buildTimeEntry({ matter, category, item, date, startMin, endMin, durationMin, owner, status, today, rateOption = "activity", customRate = null, allowedCategories = null, activityRate = null }) {
   if (!matter) return { ok: false, error: "twErrMatter" };
-  if (!CATEGORIES.includes(category)) return { ok: false, error: "twErrCategory" };
+  // Round 6: the allowed set is the wizard's list (built-ins + customs),
+  // not the hardcoded CATEGORIES — a custom category must validate.
+  if (!(allowedCategories || CATEGORIES).includes(category)) return { ok: false, error: "twErrCategory" };
   if (!String(item || "").trim()) return { ok: false, error: "twErrItem" };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date || "")) return { ok: false, error: "twErrDate" };
   if (today && date > today) return { ok: false, error: "twErrFutureDate" };
@@ -127,7 +151,9 @@ export function buildTimeEntry({ matter, category, item, date, startMin, endMin,
     if (!(customRate > 0)) return { ok: false, error: "twErrRate" };
     rate = customRate; rateSource = "Custom";
   } else {
-    rate = RATES[category] || 0; rateSource = "Activity";
+    // Round 6: a custom category's rate comes from the caller (it reads
+    // state, this engine doesn't) — without it a custom activity priced $0.
+    rate = activityRate != null ? activityRate : (RATES[category] || 0); rateSource = "Activity";
   }
   // Fixed-fee / Contingency matters never bill time: it is recorded as
   // non-billable by arrangement, amount $0 — never silently billed.

@@ -159,7 +159,7 @@ session; nothing was created, saved, sent, invited or paid there.
   Time & expenses, Invoices, Accounts, Docketing, Client updates, Reports,
   Create (+) remaining ten items, Start timer, Users/roles enforcement,
   Matters/Contacts create-edit, in-module connected-app links).
-  Suites: regression 275/275, DOM smoke 248/248, viewport-390 59/59, live probe 82/82 (against the live deployment, incl. byte-identity of every served file).
+  Suites: regression 293/293, DOM smoke 266/266, viewport-390 63/63, live probe 88/88 (against the live deployment, incl. byte-identity of every served file).
 - **Calendar:** Month/Week/Day/List views; new event in Clio's field order
   (Title, All day, Start/End, Event type, Matter, Calendar, Location,
   Attendees, Description); calendars My, Firm, Tasks, Statute of
@@ -323,6 +323,28 @@ session; nothing was created, saved, sent, invited or paid there.
   matter shows no $ rate). The strip follows SELECT changes live
   (wireFlow re-renders on change); the rate is a number input, so it
   lands on the next render.
+- **Wizard activity list disconnected from Manage categories (fix round 6,
+  Dec 5, 2026 — user-reported):** a category added via Manage categories
+  was saved (toast "Saved.", Time page line listed it) but never appeared
+  in Step 2 of the New time entry wizard — the dropdown read only the
+  hardcoded `CATEGORIES`, while Manage categories writes
+  `state.customCategories`. One source of truth now:
+  `allCategories(state)` (built-ins with their `RATES` + customs) feeds
+  the wizard dropdown, the Time page line, the expense category select
+  and Manage categories. Custom categories are stored as `{name, rate}`
+  (older stored state holds plain strings — readers accept both and
+  `loadState` migrates them); adding one requires a rate above $0 and
+  rejects a duplicate name. `buildTimeEntry` accepts a custom category
+  only when the caller passes the shared list + activity rate, and
+  `summarizeFinance` lazy-inits a bucket for custom categories (it used
+  to crash on `byCat[e.category]` for an unknown category). The Step 2
+  sample strip follows the selected activity (it sat on "Research 2 h
+  $600" for every activity). Delete: the button already existed and
+  worked — what it lacked was a guard. A category with time entries or
+  expenses can't be deleted; the block states the reason in plain words
+  ("This category is used by time entries, so it can't be deleted.") and
+  the list marks such categories "(in use)". Only an unused category can
+  be deleted.
 - **DocketCA links (fix round, Dec 5, 2026):** the Why-panel link reads
   "Open DocketCA — deadline, rule and financial views" — it no longer
   promises a specific deadline, because DocketCA has no deep-link route

@@ -10,7 +10,7 @@
 // is a placeholder.
 import { loadState, saveState } from "./store.js";
 import { matterFinance, firmTotals } from "./seed.js";
-import { fmtCAD, fmtHours, entryDollars, entryStatusKey, buildTimeEntry, findOverlap, RATES, CATEGORIES } from "./finance.js";
+import { fmtCAD, fmtHours, entryDollars, entryStatusKey, buildTimeEntry, findOverlap, allCategories, categoryRate } from "./finance.js";
 import { fmtDateShort, iso, plainDue } from "./rules.js";
 import { STRINGS, tr } from "./i18n.js";
 import { renderCalendar, renderInbox, renderDocuments, renderTasks, renderTime, renderInvoices, renderAccounts, renderDocketing, renderUpdates, renderReports, flowHtml, wireFlow, openFlow, handleInline, conflictSearch, mod, DOCKETCA_URL, LEGALHELP_URL } from "./fin.js";
@@ -182,7 +182,7 @@ function wizardComputed() {
     if (!(cr > 0)) return { error: "errRate" };
     rate = cr; rateSource = "Custom";
   } else {
-    rate = RATES[wizard.category] || 0; rateSource = "Activity";
+    rate = categoryRate(state, wizard.category); rateSource = "Activity";
   }
   const status = byArrangement ? "Non-billable" : wizard.status;
   const amount = status === "Non-billable" ? 0 : hours * rate;
@@ -498,10 +498,16 @@ function renderWizard() {
       ${m ? `<p class="muted">${esc(t(feeKey(m.feeArrangement)))} · ${esc(t("budget"))}: ${m.budget > 0 ? fmtCAD(m.budget) : esc(t("noFeeBudget"))} · ${esc(t("matterRate"))}: ${m.hourlyRate ? fmtCAD(m.hourlyRate) + esc(t("perHour")) : "—"}</p>` : ""}
       ${byArr ? `<p class="muted">${esc(t("nonBillableByArrangement"))}</p>` : ""}`;
   } else if (wizard.step === 2) {
-    const actRate = RATES[wizard.category] || 0;
+    // Round 6: the dropdown reads the SAME list Manage categories edits
+    // (built-ins + customs) — it used to read only the hardcoded
+    // CATEGORIES, so a newly added activity could never be chosen. If the
+    // wizard's category was deleted meanwhile, fall back to the first.
+    const cats = allCategories(state);
+    if (!cats.some((c) => c.name === wizard.category)) wizard.category = cats[0].name;
+    const actRate = categoryRate(state, wizard.category);
     body = `
       <label class="field">${esc(t("category"))}
-        <select id="wiz-category">${CATEGORIES.map((cat) => `<option ${wizard.category === cat ? "selected" : ""}>${esc(cat)}</option>`).join("")}</select>
+        <select id="wiz-category">${cats.map((c) => `<option ${wizard.category === c.name ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
       </label>
       <label class="field">${esc(t("description"))}
         <input id="wiz-item" type="text" value="${esc(wizard.item)}">
@@ -571,7 +577,10 @@ function renderWizard() {
   // Review (step 4) shows the real entry below; the fixed sample chips
   // ("2 h" / "$600") sat above the actual "Duration: 1 h" / "Amount: $300"
   // and read as the entry's own values. No sample strip on Review.
-  const art = stepArtHtml({ state, t, esc, lang }, "time", wizard.step, { noSample: wizard.step === 4 });
+  // Round 6: the time sample follows the wizard's selected activity
+  // (opts.category) — it used to sit on "Research 2 h $600" whatever was
+  // picked. Review (step 4) shows the real entry below; no sample strip.
+  const art = stepArtHtml({ state, t, esc, lang }, "time", wizard.step, { category: wizard.category, noSample: wizard.step === 4 });
   return `<div class="modal-overlay" id="wiz-overlay"><div class="modal" role="dialog" aria-label="${esc(t("newTimeEntry"))}">
     <div class="modal-head"><h2>${esc(t("newTimeEntry"))}</h2><button id="wiz-x" aria-label="${esc(t("close"))}">×</button></div>
     ${stepBar}
@@ -623,6 +632,8 @@ function wireWizard() {
       durationMin: useRange ? null : wizardMinutes(),
       owner: state.currentUserId, status: wizard.status, today: todayISO(),
       rateOption: wizard.rateOption, customRate: Number(wizard.customRate) || null,
+      allowedCategories: allCategories(state).map((x) => x.name),
+      activityRate: categoryRate(state, wizard.category),
     });
     if (!res.ok) {
       wizard.error = { twErrMatter: "errChooseMatter", twErrCategory: "errChooseCategory", twErrItem: "errDescription", twErrDate: "errDate", twErrFutureDate: "errFutureDate", twErrEndAfterStart: "errEndAfterStart", twErrDuration: "errDuration", twErrNoMatterRate: "errNoMatterRate", twErrRate: "errRate" }[res.error] || "errDuration";

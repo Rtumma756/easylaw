@@ -97,6 +97,18 @@ await clipped("Manage");
 
 await page.goto(base + "/#/today", { waitUntil: "networkidle" });
 await page.waitForTimeout(500);
+// Fix round 6: a category added via Manage categories must appear in the
+// wizard's Step 2 dropdown at phone width too — add it first.
+await page.goto(base + "/#/time", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+await page.click('[data-flow="categories"]');
+await page.waitForTimeout(300);
+await page.fill('input[data-f="newCategory"]', "Sweep Mediation");
+await page.fill('input[data-f="newCategoryRate"]', "275");
+await page.click("#flow-confirm");
+await page.waitForTimeout(400);
+await page.goto(base + "/#/today", { waitUntil: "networkidle" });
+await page.waitForTimeout(500);
 await page.click('.view-head [data-action="open-time-wizard"]');
 await page.waitForTimeout(400);
 await overflow("Time wizard step 1");
@@ -106,6 +118,21 @@ await page.click("#wiz-next");
 await page.waitForTimeout(300);
 await overflow("Time wizard step 2");
 await clipped("Time wizard step 2");
+{
+  const wizCats390 = await page.locator("#wiz-category option").allInnerTexts();
+  check("390px time wizard step 2: dropdown lists the added category (Sweep Mediation)",
+    wizCats390.includes("Sweep Mediation"), wizCats390.join("|"));
+  const catBox = await page.locator("#wiz-category").boundingBox();
+  check("390px time wizard step 2: category dropdown fully inside the viewport",
+    !!catBox && catBox.x >= 0 && catBox.x + catBox.width <= 390, JSON.stringify(catBox));
+  await page.selectOption("#wiz-category", "Sweep Mediation");
+  await page.waitForTimeout(300);
+  check("390px time wizard step 2: custom activity rate $275/h shows",
+    (await page.locator(".wizard-body").innerText()).includes("Activity rate — $275/h"));
+  const strip390 = await page.locator("#wiz-overlay .sample-strip").innerText();
+  check("390px time wizard step 2: sample strip follows Sweep Mediation (2 h × $275 = $550)",
+    strip390.includes("Sweep Mediation") && strip390.includes("$550"), strip390);
+}
 await page.selectOption("#wiz-category", "Research");
 await page.fill("#wiz-item", "390 sweep research");
 await page.click("#wiz-next");

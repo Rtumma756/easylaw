@@ -15,7 +15,18 @@ export function loadState() {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed && parsed.version === SEED_VERSION && Array.isArray(parsed.matters)) return parsed;
+        if (parsed && parsed.version === SEED_VERSION && Array.isArray(parsed.matters)) {
+          // Round 6: custom categories are {name, rate} objects now; older
+          // stored state holds plain strings (rate unknown → 0, deletable
+          // and re-addable with a rate from Manage categories).
+          if (Array.isArray(parsed.customCategories)) {
+            const seen = new Set();
+            parsed.customCategories = parsed.customCategories.map((c) =>
+              typeof c === "object" && c ? { name: String(c.name || ""), rate: Number(c.rate) || 0 } : { name: String(c), rate: 0 })
+              .filter((c) => c.name && !seen.has(c.name) && seen.add(c.name));
+          }
+          return parsed;
+        }
       }
     } catch { /* corrupt storage: fall through to a fresh seed */ }
   }

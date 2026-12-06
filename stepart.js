@@ -6,7 +6,7 @@
 // DocketCA's .step-art). Sample values are computed from the shared ledger
 // (seed matters, activity rates, billable lines) — never hardcoded showcase
 // figures.
-import { RATES, entryDollars, entryBilling, fmtCAD, fmtHours } from "./finance.js";
+import { categoryRate, entryDollars, entryBilling, fmtCAD, fmtHours } from "./finance.js";
 import { fmtDateShort } from "./rules.js";
 
 // Compact stroke SVGs (currentColor), one scene per step.
@@ -69,7 +69,11 @@ function sampleChips(C, kind, opts = {}) {
   const firstClient = st.contacts.find((c) => c.role === "Client") || st.contacts[0];
   if (kind === "time") {
     if (!firstMatter) return [];
-    return [firstMatter.number, "Research", fmtHours(2), fmtCAD(2 * (RATES.Research || 0))];
+    // Round 6: the strip follows the wizard's selected activity — it used
+    // to sit on "Research 2 h $600" whatever was picked. No selection yet
+    // → Research, as before.
+    const catName = opts.category || "Research";
+    return [firstMatter.number, catName, fmtHours(2), fmtCAD(2 * categoryRate(st, catName))];
   }
   if (kind === "matter") {
     const client = (opts.clientId && st.contacts.find((c) => c.id === opts.clientId)) || firstClient;

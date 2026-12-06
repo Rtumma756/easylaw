@@ -244,6 +244,138 @@ await page.click('a[href="#/matter/m-0151"]');
 await page.waitForTimeout(400);
 check("M-0151 billed stays $3,500 after fixed-fee time", (await page.locator("#view-matter-detail").innerText()).includes("$3,500"));
 
+// ---- Fix round 6 (Dec 5, 2026, user-reported): wizard activity list
+// disconnected from Manage categories ----
+// A category added via Manage categories was saved but never appeared in
+// Step 2 of the wizard (the dropdown read only the hardcoded CATEGORIES).
+// End to end: add "Mediation" $275/h, use it in the wizard (with its
+// rate), reload and confirm it persists, check the Step 2 sample follows
+// the selected activity, and check delete: blocked while in use, allowed
+// once unused. The entry goes on m-0155 (Rossi) — m-0147 (Singh) is kept
+// clean for the later bill-generation checks ($1,850, then 0 lines).
+await page.goto(base + "/#/time", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+await page.click('[data-flow="categories"]');
+await page.waitForTimeout(300);
+await page.fill('input[data-f="newCategory"]', "Mediation");
+await page.fill('input[data-f="newCategoryRate"]', "275");
+await page.click("#flow-confirm");
+await page.waitForTimeout(400);
+check("Manage categories saves the new category with its rate (flash Saved.)",
+  (await page.locator(".flash").innerText()).includes("Saved."));
+check("Time page categories line lists Mediation after adding",
+  (await page.locator("#view-time").innerText()).includes("Mediation"));
+// Validation: a duplicate name and a missing rate are both refused.
+await page.click('[data-flow="categories"]');
+await page.waitForTimeout(300);
+await page.fill('input[data-f="newCategory"]', "Mediation");
+await page.fill('input[data-f="newCategoryRate"]', "275");
+await page.click("#flow-confirm");
+await page.waitForTimeout(300);
+check("adding a duplicate category name is refused in plain words",
+  (await page.locator("#flow-overlay").innerText()).includes("already exists"));
+await page.fill('input[data-f="newCategory"]', "No rate cat");
+await page.fill('input[data-f="newCategoryRate"]', "");
+await page.click("#flow-confirm");
+await page.waitForTimeout(300);
+check("adding a category without a rate is refused (Enter a rate above $0.)",
+  (await page.locator("#flow-overlay").innerText()).includes("Enter a rate above $0."));
+await page.click("#flow-cancel");
+await page.waitForTimeout(300);
+// The wizard's Step 2 dropdown is the same list: Mediation is there,
+// selectable, with its $275/h activity rate.
+await page.click('[data-action="open-time-wizard"]');
+await page.waitForTimeout(400);
+await page.selectOption("#wiz-matter", "m-0155");
+await page.click("#wiz-next");
+await page.waitForTimeout(300);
+const wizCats = await page.locator("#wiz-category option").allInnerTexts();
+check("wizard Step 2 dropdown includes the newly added category (Mediation)",
+  wizCats.includes("Mediation"), wizCats.join("|"));
+await page.selectOption("#wiz-category", "Mediation");
+await page.waitForTimeout(300);
+check("selecting Mediation shows its $275/h activity rate",
+  (await page.locator(".wizard-body").innerText()).includes("Activity rate — $275/h"));
+check("Step 2 sample strip follows Mediation (2 h × $275 = $550)",
+  (await page.locator("#wiz-overlay .sample-strip").innerText()).includes("Mediation")
+  && (await page.locator("#wiz-overlay .sample-strip").innerText()).includes("$550"));
+await page.selectOption("#wiz-category", "Court prep");
+await page.waitForTimeout(300);
+check("Step 2 sample strip follows Court prep (2 h × $400 = $800)",
+  (await page.locator("#wiz-overlay .sample-strip").innerText()).includes("Court prep")
+  && (await page.locator("#wiz-overlay .sample-strip").innerText()).includes("$800"));
+await page.selectOption("#wiz-category", "Mediation");
+await page.waitForTimeout(300);
+await page.fill("#wiz-item", "Smoke test mediation");
+await page.click("#wiz-next");
+await page.waitForTimeout(300);
+await page.fill("#wiz-hours", "1");
+await page.waitForTimeout(200);
+check("Mediation live amount: 1 h x $275 = $275", (await page.locator("#wiz-amount").innerText()).includes("$275"));
+await page.click("#wiz-next");
+await page.waitForTimeout(300);
+check("Review shows the Mediation entry at $275/h, $275",
+  (await page.locator(".wizard-body").innerText()).includes("Mediation")
+  && (await page.locator(".wizard-body").innerText()).includes("$275/h")
+  && (await page.locator(".wizard-body").innerText()).includes("$275"));
+await page.click("#wiz-confirm");
+await page.waitForTimeout(500);
+check("Mediation entry saved and listed in Time & expenses",
+  (await page.locator("#view-time").innerText()).includes("Smoke test mediation")
+  && (await page.locator("#view-time").innerText()).includes("Mediation"));
+// The expense flow's category select is the same list.
+await page.click('[data-flow="expense"]');
+await page.waitForTimeout(300);
+const expCats = await page.locator('select[data-f="category"] option').allInnerTexts();
+check("Add expense category select also includes Mediation", expCats.includes("Mediation"), expCats.join("|"));
+await page.click("#flow-cancel");
+await page.waitForTimeout(300);
+// Persistence across reload: the new category is still in the wizard.
+await page.reload({ waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+await page.click('[data-action="open-time-wizard"]');
+await page.waitForTimeout(400);
+await page.selectOption("#wiz-matter", "m-0155");
+await page.click("#wiz-next");
+await page.waitForTimeout(300);
+const wizCatsReload = await page.locator("#wiz-category option").allInnerTexts();
+check("wizard Step 2 still lists Mediation after a full page reload",
+  wizCatsReload.includes("Mediation"), wizCatsReload.join("|"));
+await page.click("#wiz-cancel");
+await page.waitForTimeout(300);
+// Delete guard: Mediation now has a time entry, so delete is blocked with
+// a plain-words reason and the category stays.
+await page.click('[data-flow="categories"]');
+await page.waitForTimeout(300);
+check("Manage categories marks Mediation as in use",
+  (await page.locator("#flow-overlay").innerText()).includes("Mediation — $275/h")
+  && (await page.locator("#flow-overlay").innerText()).includes("(in use)"));
+await page.click('[data-del-category="Mediation"]');
+await page.waitForTimeout(400);
+check("deleting a category used by time entries is blocked with the reason",
+  (await page.locator(".flash").innerText()).includes("used by time entries"));
+check("blocked delete leaves Mediation in the list",
+  (await page.locator("#flow-overlay").innerText()).includes("Mediation — $275/h"));
+await page.click("#flow-cancel");
+await page.waitForTimeout(300);
+// An unused category deletes cleanly from both places.
+await page.click('[data-flow="categories"]');
+await page.waitForTimeout(300);
+await page.fill('input[data-f="newCategory"]', "Temp cat");
+await page.fill('input[data-f="newCategoryRate"]', "100");
+await page.click("#flow-confirm");
+await page.waitForTimeout(400);
+await page.click('[data-flow="categories"]');
+await page.waitForTimeout(300);
+await page.click('[data-del-category="Temp cat"]');
+await page.waitForTimeout(400);
+check("deleting an unused category removes it from the Manage list",
+  !(await page.locator("#flow-overlay").innerText()).includes("Temp cat"));
+await page.click("#flow-cancel");
+await page.waitForTimeout(300);
+check("deleted category is gone from the Time page line too",
+  !(await page.locator("#view-time").innerText()).includes("Temp cat"));
+
 // ---- Phase 2 modules ----
 await page.goto(base + "/#/calendar", { waitUntil: "networkidle" });
 await page.waitForTimeout(400);

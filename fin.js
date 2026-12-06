@@ -2,7 +2,7 @@
 // Every view here renders from the one shared ledger (seed.js matterFinance
 // / firmTotals over finance.js). Trust is NEVER revenue and NEVER budget.
 // Nothing here sends, spends, or stores files: drafts only, metadata only.
-import { fmtCAD, fmtHours, entryDollars, entryBilling, entryStatusKey, CATEGORIES, forecastRunway, avgWeeklyFees, retainerSummary } from "./finance.js";
+import { fmtCAD, fmtHours, entryDollars, entryBilling, entryStatusKey, allCategories, customCategoryObjects, forecastRunway, avgWeeklyFees, retainerSummary } from "./finance.js";
 import { buildChart, cascadeRows, RULE_SETS, DEMO_NOTICE, iso, parseISO, addCalDays, fmtDateShort, plainDue } from "./rules.js";
 import { matterFinance, firmTotals } from "./seed.js";
 import { canDo, canEditEntry } from "./permissions.js";
@@ -242,7 +242,7 @@ export function renderTasks(C) {
 
 // ================= TIME & EXPENSES =================
 export function renderTime(C) {
-  const cats = [...CATEGORIES, ...(C.state.customCategories || [])];
+  const cats = allCategories(C.state).map((c) => c.name);
   const entries = C.state.timeEntries.filter((e) => mod.timeMatter === "All" || e.matterId === mod.timeMatter);
   const expenses = C.state.expenses.filter((x) => mod.timeMatter === "All" || x.matterId === mod.timeMatter);
   const showTime = mod.timeFilter === "All" || mod.timeFilter === "Time";
@@ -512,7 +512,7 @@ export function flowHtml(C) {
     }
     case "expense": {
       titleKey = "newExpense"; labels = ["stepDetails"];
-      body = fField(C, "matter", fSelect("matterId", matterOpts(C), d.matterId || C.state.matters[0].id)) + fField(C, "date", fInput("date", "date", d.date || C.todayISO())) + fField(C, "item", fInput("item")) + fField(C, "amount", fInput("amount", "number", d.amount ?? "")) + fField(C, "category", fSelect("category", [...CATEGORIES, ...(C.state.customCategories || [])].map((c) => [c, c]), d.category || "Admin"));
+      body = fField(C, "matter", fSelect("matterId", matterOpts(C), d.matterId || C.state.matters[0].id)) + fField(C, "date", fInput("date", "date", d.date || C.todayISO())) + fField(C, "item", fInput("item")) + fField(C, "amount", fInput("amount", "number", d.amount ?? "")) + fField(C, "category", fSelect("category", allCategories(C.state).map((c) => [c.name, c.name]), d.category || "Admin"));
       break;
     }
     case "contact": {
@@ -630,8 +630,15 @@ export function flowHtml(C) {
     }
     case "categories": {
       titleKey = "manageCategories"; labels = ["stepDetails"];
-      body = `<p class="muted">${[...CATEGORIES, ...(C.state.customCategories || [])].join(" · ")}</p>` + fField(C, "newCategory", fInput("newCategory")) +
-        (C.state.customCategories || []).map((c) => `<p>${C.esc(c)} <button data-del-category="${C.esc(c)}">${C.esc(C.t("delete"))}</button></p>`).join("");
+      // Round 6: a new category needs a rate — without one the wizard
+      // would price its time at $0/h. The list shows each custom
+      // category's rate, and marks the ones in use (those can't be
+      // deleted — see the delete handler in wireFlow).
+      const customs = customCategoryObjects(C.state);
+      const usedCats = new Set([...C.state.timeEntries.map((e) => e.category), ...C.state.expenses.map((x) => x.category)]);
+      body = `<p class="muted">${allCategories(C.state).map((c) => c.name).join(" · ")}</p>` + fField(C, "newCategory", fInput("newCategory")) +
+        fField(C, "newCategoryRate", fInput("newCategoryRate", "number", "", 'min="1" step="1"')) +
+        customs.map((c) => `<p>${C.esc(c.name)} — ${fmtCAD(c.rate)}${C.esc(C.t("perHour"))} <button data-del-category="${C.esc(c.name)}">${C.esc(C.t("delete"))}</button>${usedCats.has(c.name) ? ` <span class="muted">${C.esc(C.t("categoryInUse"))}</span>` : ""}</p>`).join("");
       break;
     }
     case "tags": {
@@ -687,6 +694,17 @@ function validateFlow(C) {
       if (flow.step === 1 && !String(d.name || "").trim()) return "errDescription";
       break;
     case "expense": if (!(num(d.amount) > 0)) return "errAmount"; if (!String(d.item || "").trim()) return "errDescription"; break;
+    case "categories": {
+      // Round 6: a name with no usable rate would price its time at $0/h,
+      // and a duplicate name would make delete-by-name remove both rows.
+      // Both fields empty is still a no-op save, as before.
+      const name = String(d.newCategory || "").trim();
+      if (name) {
+        if (!(num(d.newCategoryRate) > 0)) return "errRate";
+        if (allCategories(C.state).some((c) => c.name.toLowerCase() === name.toLowerCase())) return "errCategoryExists";
+      }
+      break;
+    }
     case "contact": if (!String(d.firstName || d.lastName || d.company || "").trim()) return "errContactName"; break;
     case "payment": if (flow.step === 2 && !(num(d.amount) > 0)) return "errAmount"; if (flow.step === 1 && !d.invoiceId) return "errChooseInvoice"; break;
     case "bill": if (flow.step === 1 && !d.clientId) return "errChooseClient"; if (flow.step === 3 && billableActivities(C.state, d.clientId).length === 0) return "noBillableActivities"; break;
@@ -785,7 +803,14 @@ export function confirmFlow(C) {
     }
     case "deleteEntry": C.state.timeEntries = C.state.timeEntries.filter((x) => x.id !== d.entryId); break;
     case "categories": {
-      if (String(d.newCategory || "").trim()) { C.state.customCategories = C.state.customCategories || []; C.state.customCategories.push(d.newCategory.trim()); }
+      const name = String(d.newCategory || "").trim();
+      if (name) {
+        // Round 6: customs are {name, rate} now — the rate is what lets
+        // the wizard price the new activity. Normalise legacy strings here
+        // too, so the stored list has one shape after any write.
+        C.state.customCategories = customCategoryObjects(C.state);
+        C.state.customCategories.push({ name, rate: num(d.newCategoryRate) || 0 });
+      }
       break;
     }
     case "tags": {
@@ -831,7 +856,15 @@ export function wireFlow(C) {
     C.render();
   }));
   document.querySelectorAll("[data-del-category]").forEach((b) => b.addEventListener("click", () => {
-    C.state.customCategories = (C.state.customCategories || []).filter((c) => c !== b.dataset.delCategory);
+    const name = b.dataset.delCategory;
+    // Round 6: the delete button already existed and worked — what it
+    // lacked was a guard. A category with time entries or expenses must
+    // not be deletable (deleting it would orphan those records); the
+    // block states the reason in plain words instead of silently doing
+    // nothing. Only an unused category can be deleted.
+    if (C.state.timeEntries.some((e) => e.category === name)) { C.setFlash(C.t("categoryInUseEntries")); C.render(); return; }
+    if (C.state.expenses.some((x) => x.category === name)) { C.setFlash(C.t("categoryInUseExpenses")); C.render(); return; }
+    C.state.customCategories = customCategoryObjects(C.state).filter((c) => c.name !== name);
     C.save(); C.render();
   }));
 }

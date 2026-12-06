@@ -11,7 +11,7 @@ import { buildSeed, matterFinance, firmTotals, SEED_VERSION } from "../seed.js";
 import {
   summarizeFinance, summarizeFinanceFull, summarizeBI, avgWeeklyFees, forecastRunway,
   retainerSummary, RATES, entryDollars, entryBilling, entryStatusKey, buildTimeEntry,
-  findOverlap, fmtCAD, fmtHours,
+  findOverlap, fmtCAD, fmtHours, allCategories, customCategoryObjects, categoryRate,
 } from "../finance.js";
 import { canDo, LAWYER_ONLY_ACTIONS, roleLabelKey, canEditEntry } from "../permissions.js";
 import { billableActivities, billTotalForLines, trustAlert, conflictSearch, allTransactions, REPORT_TYPES, openFlow, closeFlow, confirmFlow, handleInline, renderTime, renderAccounts, mod, flow, flowHtml } from "../fin.js";
@@ -480,8 +480,8 @@ check("fin.js stays under the 90KB single-file upload cap (Reports split out in 
     stepArtHtml(artC, "task", 1).includes("Draft affidavit of documents") && stepArtHtml(artC, "task", 1).includes("M-2026-0147"));
   check("step art: flows without step art render nothing (event)",
     stepArtHtml(artC, "event", 1) === "" && stepArtHtml(artC, "contact", 1) === "");
-  check("time wizard calls stepArtHtml per step (no sample strip on Review)",
-    appJs.includes('stepArtHtml({ state, t, esc, lang }, "time", wizard.step, { noSample: wizard.step === 4 })'));
+  check("time wizard calls stepArtHtml per step (no sample strip on Review, strip follows the selected activity)",
+    appJs.includes('stepArtHtml({ state, t, esc, lang }, "time", wizard.step, { category: wizard.category, noSample: wizard.step === 4 })'));
   check("fin.js flows call stepArtHtml per step (bill passes the selected client + no strip on Review)",
     finJs.includes("stepArtHtml(C, flow.kind, flow.step,") && finJs.includes('{ clientId: d.clientId, noSample: flow.step === 3 }'));
   const css = fs.readFileSync(new URL("../styles.css", import.meta.url), "utf-8");
@@ -905,6 +905,104 @@ check("fin.js stays under the 90KB single-file upload cap (Reports split out in 
     !matterReview.includes("sample-strip") && matterReview.includes("Maria Rossi")
     && matterReview.includes("Family") && matterReview.includes("Hourly"), matterReview.slice(0, 300));
   closeFlow();
+}
+
+// ---- 21. Fix round 6 (Dec 5, 2026, user-reported): the wizard's activity
+// list was disconnected from Manage categories ----
+// A category added via Manage categories was saved (toast "Saved.", Time
+// page line listed it) but never appeared in Step 2 of the New time entry
+// wizard — the dropdown read only the hardcoded CATEGORIES, while Manage
+// categories writes state.customCategories. Root cause confirmed in code
+// (app.js:504 vs fin.js:788), plus two latent blockers the fix had to
+// clear: buildTimeEntry rejected any category outside CATEGORIES, and
+// summarizeFinance crashed on a custom-category entry (no byCat bucket).
+// The same round makes the Step 2 sample follow the selected activity
+// (it sat on "Research 2 h $600" for every activity) and guards delete:
+// a category with time entries or expenses can't be deleted.
+{
+  const s21 = buildSeed();
+  // One list everywhere: built-ins first with their rates, then customs.
+  check("fix6: allCategories(seed) is the 5 built-ins with their rates",
+    JSON.stringify(allCategories(s21).map((c) => c.name)) === JSON.stringify(["Research", "Court prep", "Client comm", "Drafting", "Admin"])
+    && allCategories(s21).find((c) => c.name === "Research").rate === 300
+    && allCategories(s21).find((c) => c.name === "Admin").rate === 200);
+  s21.customCategories = [{ name: "Mediation", rate: 275 }, "Legacy note"];
+  check("fix6: allCategories appends customs (objects and legacy strings) after the built-ins",
+    allCategories(s21).map((c) => c.name).join("|") === "Research|Court prep|Client comm|Drafting|Admin|Mediation|Legacy note"
+    && allCategories(s21).find((c) => c.name === "Mediation").rate === 275
+    && allCategories(s21).find((c) => c.name === "Legacy note").rate === 0);
+  check("fix6: customCategoryObjects normalises legacy strings to {name, rate: 0}",
+    JSON.stringify(customCategoryObjects(s21)) === JSON.stringify([{ name: "Mediation", rate: 275 }, { name: "Legacy note", rate: 0 }]));
+  check("fix6: categoryRate resolves built-ins, customs and unknown names",
+    categoryRate(s21, "Court prep") === 400 && categoryRate(s21, "Mediation") === 275 && categoryRate(s21, "Nope") === 0);
+  // buildTimeEntry accepts a custom category only when the caller passes
+  // the wizard's list — the old default (hardcoded CATEGORIES) still
+  // rejects it, which is what pins the wizard to pass the list.
+  const m21 = s21.matters[0];
+  const okCustom = buildTimeEntry({ matter: m21, category: "Mediation", item: "Mediation session", date: "2026-12-05", durationMin: 60, owner: "u-tremblay", today: "2026-12-05", allowedCategories: allCategories(s21).map((c) => c.name), activityRate: categoryRate(s21, "Mediation") });
+  check("fix6: buildTimeEntry accepts a custom category with its rate ($275/h, Activity)",
+    okCustom.ok && okCustom.entry.rate === 275 && okCustom.entry.rateSource === "Activity" && okCustom.entry.category === "Mediation", JSON.stringify(okCustom.entry || okCustom));
+  const noList = buildTimeEntry({ matter: m21, category: "Mediation", item: "Mediation session", date: "2026-12-05", durationMin: 60, owner: "u-tremblay", today: "2026-12-05" });
+  check("fix6: buildTimeEntry without the wizard's list still rejects a custom category (twErrCategory)",
+    !noList.ok && noList.error === "twErrCategory");
+  const unknown = buildTimeEntry({ matter: m21, category: "Nope", item: "x", date: "2026-12-05", durationMin: 60, owner: "u-tremblay", today: "2026-12-05", allowedCategories: allCategories(s21).map((c) => c.name), activityRate: 0 });
+  check("fix6: buildTimeEntry rejects a category in neither list", !unknown.ok && unknown.error === "twErrCategory");
+  // summarizeFinance must not crash on a custom-category entry.
+  const s21b = buildSeed();
+  s21b.customCategories = [{ name: "Mediation", rate: 275 }];
+  const medEntry = buildTimeEntry({ matter: s21b.matters[0], category: "Mediation", item: "Mediation session", date: "2026-12-05", durationMin: 120, owner: "u-tremblay", today: "2026-12-05", allowedCategories: allCategories(s21b).map((c) => c.name), activityRate: 275 }).entry;
+  const sum21 = summarizeFinance([medEntry], 10000, 0);
+  check("fix6: summarizeFinance buckets a custom-category entry (2 h, $550) instead of crashing",
+    sum21.byCat.Mediation && sum21.byCat.Mediation.hours === 2 && sum21.byCat.Mediation.dollars === 550 && sum21.total === 550, JSON.stringify(sum21.byCat.Mediation));
+  // Time sample follows the selected activity.
+  const fakeC21 = { state: s21b, t: (k) => STRINGS.en[k] ?? k, esc: (s) => String(s ?? ""), lang: "en" };
+  const courtStrip = stepArtHtml(fakeC21, "time", 2, { category: "Court prep" });
+  check("fix6: time sample strip follows Court prep (2 h × $400 = $800)",
+    courtStrip.includes("Court prep") && courtStrip.includes("2 h") && courtStrip.includes("$800") && !courtStrip.includes("Research"));
+  const medStrip = stepArtHtml(fakeC21, "time", 2, { category: "Mediation" });
+  check("fix6: time sample strip follows a custom activity (Mediation 2 h × $275 = $550)",
+    medStrip.includes("Mediation") && medStrip.includes("$550"));
+  const defaultStrip21 = stepArtHtml(fakeC21, "time", 2);
+  check("fix6: time sample strip with no selection still shows Research $600",
+    defaultStrip21.includes("Research") && defaultStrip21.includes("$600"));
+  // Flow level: Manage categories saves {name, rate} and the dialog lists
+  // the rate with a delete button; the wizard's Step 2 list is the same
+  // list (pinned at source level — the dropdown renders in app.js).
+  const today21 = iso(new Date());
+  const mockC21 = (s) => ({
+    state: s, save() {}, setFlash() {}, render() {},
+    t: (k) => STRINGS.en[k] ?? k, esc: (v) => String(v ?? ""), lang: "en", todayISO: () => today21,
+    matterById: (id) => s.matters.find((m) => m.id === id),
+    contactById: (id) => s.contacts.find((c) => c.id === id),
+    userById: (id) => s.users.find((u) => u.id === id),
+    me: () => s.users[0],
+    statCard: (label, value, sub) => `<div class="stat"><span>${label}</span><strong>${value}</strong><span>${sub}</span></div>`,
+  });
+  const s21c = buildSeed();
+  openFlow("categories", { newCategory: "Mediation", newCategoryRate: "275" });
+  confirmFlow(mockC21(s21c));
+  check("fix6: Manage categories saves the new category with its rate ({name, rate})",
+    JSON.stringify(s21c.customCategories) === JSON.stringify([{ name: "Mediation", rate: 275 }]), JSON.stringify(s21c.customCategories));
+  openFlow("categories", {});
+  const catHtml = flowHtml(mockC21(s21c));
+  check("fix6: Manage categories dialog lists the custom category with its rate and a delete button",
+    catHtml.includes("Mediation — $275/h") && catHtml.includes('data-del-category="Mediation"'), catHtml.slice(0, 400));
+  closeFlow();
+  const appJs6 = fs.readFileSync(new URL("../app.js", import.meta.url), "utf-8");
+  check("fix6: wizard Step 2 dropdown renders allCategories(state), not the hardcoded CATEGORIES",
+    appJs6.includes("allCategories(state)") && appJs6.includes('id="wiz-category"'));
+  check("fix6: wizard confirm passes the shared list + activity rate into buildTimeEntry",
+    appJs6.includes("allowedCategories: allCategories(state).map((x) => x.name)")
+    && appJs6.includes("activityRate: categoryRate(state, wizard.category)"));
+  check("fix6: wizard Step 2 sample gets the selected category (stepArtHtml opts)",
+    appJs6.includes('{ category: wizard.category, noSample: wizard.step === 4 }'));
+  const finJs6 = fs.readFileSync(new URL("../fin.js", import.meta.url), "utf-8");
+  check("fix6: delete handler blocks a category used by time entries or expenses with a plain-words reason",
+    finJs6.includes('C.t("categoryInUseEntries")') && finJs6.includes('C.t("categoryInUseExpenses")')
+    && finJs6.includes("timeEntries.some((e) => e.category === name)"));
+  check("fix6: new-category validation requires a rate above $0 and rejects a duplicate name",
+    finJs6.includes('if (!(num(d.newCategoryRate) > 0)) return "errRate"')
+    && finJs6.includes('return "errCategoryExists"'));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -128,6 +128,21 @@ check("fin.js served threads the matter flow's entered client/area/fee/rate into
   finJs.includes('flow.kind === "matter" ? { clientId: d.client, practiceArea: d.customArea || d.practiceArea, feeArrangement: d.feeArrangement, hourlyRate: d.hourlyRate, noSample: flow.step === 3 }'));
 check("stepart.js served lets the matter strip follow the flow's selected client",
   stepartJs.includes('opts.clientId && st.contacts.find((c) => c.id === opts.clientId)'));
+// Fix round 6 (Dec 5, 2026, user-reported): the wizard's activity list
+// was disconnected from Manage categories — a category added there never
+// appeared in Step 2 of the New time entry wizard.
+check("finance.js served exposes the shared category list (built-ins + customs) with rates",
+  financeJs.includes("export function allCategories") && financeJs.includes("export function categoryRate"));
+check("finance.js served accepts a custom category in buildTimeEntry when the caller passes the shared list",
+  financeJs.includes("allowedCategories") && financeJs.includes("activityRate"));
+check("app.js served renders the wizard Step 2 dropdown from the shared list",
+  appJs.includes("allCategories(state)") && appJs.includes('id="wiz-category"'));
+check("fin.js served captures a rate when adding a category and guards delete for categories in use",
+  finJs.includes("newCategoryRate") && finJs.includes('C.t("categoryInUseEntries")') && finJs.includes('C.t("categoryInUseExpenses")'));
+check("stepart.js served lets the time sample follow the selected activity",
+  stepartJs.includes("opts.category") && stepartJs.includes("categoryRate(st, catName)"));
+check("store.js served migrates legacy string custom categories to {name, rate}",
+  store.includes("customCategories") && store.includes("rate: 0"));
 // The live deployment must serve exactly this commit's files — byte identity,
 // not just markers (the bare easylaw.vercel.app name belongs to another
 // project, so the fallback alias is the live URL).
