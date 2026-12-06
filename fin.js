@@ -340,23 +340,36 @@ export function renderAccounts(C) {
     body = `<div class="card"><p class="muted">${C.esc(C.t("reconciliationNote"))} — ${done} / ${txs.length} ${C.esc(C.t("reconciled"))}</p>
     <div class="table-wrap"><table class="data-table"><thead><tr><th>${C.esc(C.t("date"))}</th><th>${C.esc(C.t("description"))}</th><th>${C.esc(C.t("amount"))}</th><th>${C.esc(C.t("reconciled"))}</th></tr></thead><tbody>${txs.map((x) => `<tr><td>${fmtDateShort(new Date(x.date + "T12:00:00"), C.lang)}</td><td>${C.esc(x.label)}</td><td>${fmtCAD(x.amount)}</td><td><button data-reconcile="${x.id}">${rec[x.id] ? "✓ " + C.t("reconciled") : C.t("markReconciled")}</button></td></tr>`).join("")}</tbody></table></div></div>`;
   } else {
-    const m = C.matterById(mod.accMatter) || C.state.matters[0];
-    const mf = matterFinance(C.state, m);
-    const entries = m ? C.state.timeEntries.filter((e) => e.matterId === m.id) : [];
-    const fc = forecastRunway(mf.trust.balance, avgWeeklyFees(entries));
-    const alert = trustAlert(C.state, m.id);
-    const txs = C.state.trustTx.filter((x) => x.matterId === m.id);
-    body = `<div class="card"><label class="field">${C.esc(C.t("matter"))}<select id="acc-matter"><option value="All">${C.esc(C.t("all"))}</option>${C.state.matters.map((x) => `<option value="${x.id}" ${mod.accMatter === x.id ? "selected" : ""}>${C.esc(x.number)} — ${C.esc(x.name)}</option>`).join("")}</select></label>
+    // "All" is the firm aggregate, not a silent fall-back to the first
+    // matter: matterById("All") is undefined, and the old `|| matters[0]`
+    // made "All" show M-2026-0147's figures and rows only.
+    const isAll = mod.accMatter === "All";
+    const m = isAll ? null : (C.matterById(mod.accMatter) || C.state.matters[0]);
+    const trust = isAll ? retainerSummary(C.state.trustTx) : matterFinance(C.state, m).trust;
+    const entries = isAll ? C.state.timeEntries : C.state.timeEntries.filter((e) => e.matterId === m.id);
+    const fc = forecastRunway(trust.balance, avgWeeklyFees(entries));
+    const alert = isAll ? { level: "none", usedPct: 0 } : trustAlert(C.state, m.id);
+    const txs = isAll ? C.state.trustTx : C.state.trustTx.filter((x) => x.matterId === m.id);
+    // The trust-record buttons need a matter; under "All" they open on the
+    // first matter (the dialog itself lets the user pick any matter).
+    const btnMatter = m ? m.id : C.state.matters[0].id;
+    // Forecast: the value is weeks only; the depletion date rides in the
+    // sub line (after the alert, when there is one). The old single string
+    // "0.8 weeks · 2026-12-11" split across lines in the narrow stat card.
+    const fcSub = !fc.expected ? "" : (alert.level === "urgent" || alert.level === "watch"
+      ? `${alert.level === "urgent" ? C.t("trustAlert90") : C.t("trustAlert75")} — ${C.t("depletes")} ${fc.expected.depletion}`
+      : `${C.t("depletes")} ${fc.expected.depletion}`);
+    body = `<div class="card"><label class="field">${C.esc(C.t("matter"))}<select id="acc-matter"><option value="All" ${isAll ? "selected" : ""}>${C.esc(C.t("all"))}</option>${C.state.matters.map((x) => `<option value="${x.id}" ${mod.accMatter === x.id ? "selected" : ""}>${C.esc(x.number)} — ${C.esc(x.name)}</option>`).join("")}</select></label>
     <div class="stats-grid">
-      ${C.statCard(C.t("received"), fmtCAD(mf.trust.received), "")}
-      ${C.statCard(C.t("used"), fmtCAD(mf.trust.used), "")}
-      ${C.statCard(C.t("balance"), fmtCAD(mf.trust.balance), "")}
-      ${C.statCard(C.t("forecast"), fc.expected ? `${fc.expected.weeks} ${C.t("weeks")} · ${fc.expected.depletion}` : C.t("noForecast"), alert.level === "urgent" ? C.t("trustAlert90") : alert.level === "watch" ? C.t("trustAlert75") : "")}
+      ${C.statCard(C.t("received"), fmtCAD(trust.received), "")}
+      ${C.statCard(C.t("used"), fmtCAD(trust.used), "")}
+      ${C.statCard(C.t("balance"), fmtCAD(trust.balance), "")}
+      ${C.statCard(C.t("forecast"), fc.expected ? `${fc.expected.weeks} ${C.t("weeks")}` : C.t("noForecast"), fcSub)}
     </div>
     ${alert.level !== "ok" && alert.level !== "none" ? `<p class="warn">${C.esc(alert.level === "urgent" ? C.t("trustAlert90") : C.t("trustAlert75"))} — ${alert.usedPct}% ${C.esc(C.t("trustUsedPct"))}</p>` : ""}
-    <p><button data-action="open-flow" data-flow="trustReceipt" data-matter="${m.id}">${C.esc(C.t("recordTrustReceipt"))}</button> <button data-action="open-flow" data-flow="trustUse" data-matter="${m.id}">${C.esc(C.t("recordTrustUse"))}</button> <button data-action="open-flow" data-flow="replenish" data-matter="${m.id}">${C.esc(C.t("draftReplenishment"))}</button></p>
+    <p><button data-action="open-flow" data-flow="trustReceipt" data-matter="${btnMatter}">${C.esc(C.t("recordTrustReceipt"))}</button> <button data-action="open-flow" data-flow="trustUse" data-matter="${btnMatter}">${C.esc(C.t("recordTrustUse"))}</button> <button data-action="open-flow" data-flow="replenish" data-matter="${btnMatter}">${C.esc(C.t("draftReplenishment"))}</button></p>
     <p class="muted">${C.esc(C.t("trustNeverRevenue"))}</p></div>
-    <div class="card table-wrap"><table class="data-table"><thead><tr><th>${C.esc(C.t("date"))}</th><th>${C.esc(C.t("type"))}</th><th>${C.esc(C.t("notes"))}</th><th>${C.esc(C.t("amount"))}</th></tr></thead><tbody>${txs.map((x) => `<tr><td>${fmtDateShort(new Date(x.date + "T12:00:00"), C.lang)}</td><td>${C.esc(C.t(x.type === "Received" ? "received" : x.type === "Used" ? "used" : "replenished"))}</td><td>${C.esc(x.note)}</td><td>${fmtCAD(x.amount)}</td></tr>`).join("") || `<tr><td colspan="4" class="muted">${C.esc(C.t("noItems"))}</td></tr>`}</tbody></table></div>`;
+    <div class="card table-wrap"><table class="data-table"><thead><tr><th>${C.esc(C.t("date"))}</th><th>${C.esc(C.t("type"))}</th><th>${C.esc(C.t("notes"))}</th>${isAll ? `<th>${C.esc(C.t("matter"))}</th>` : ""}<th>${C.esc(C.t("amount"))}</th></tr></thead><tbody>${txs.map((x) => `<tr><td>${fmtDateShort(new Date(x.date + "T12:00:00"), C.lang)}</td><td>${C.esc(C.t(x.type === "Received" ? "received" : x.type === "Used" ? "used" : "replenished"))}</td><td>${C.esc(x.note)}</td>${isAll ? `<td>${C.esc((C.matterById(x.matterId) || {}).number || "")}</td>` : ""}<td>${fmtCAD(x.amount)}</td></tr>`).join("") || `<tr><td colspan="${isAll ? 5 : 4}" class="muted">${C.esc(C.t("noItems"))}</td></tr>`}</tbody></table></div>`;
   }
   return `<section class="view" id="view-accounts"><h1>${C.esc(C.t("accounts"))}</h1>${tabs(C, tabsList, mod.accTab, "acc-tab")}${body}</section>`;
 }
@@ -498,9 +511,13 @@ export function flowHtml(C) {
       titleKey = "newContact"; labels = ["stepDetails"];
       const repRows = (key, type, labelKey) => {
         const vals = (d[key] && d[key].length ? d[key] : [""]).slice(0, 5);
+        // "addresses" does not singularise by dropping one letter
+        // ("addAddresse" — no such i18n key, so the raw key leaked into the
+        // button label). Map the plural key to its i18n key explicitly.
+        const addKey = { emails: "addEmail", phones: "addPhone", addresses: "addAddress" }[key];
         return `<div class="field"><span>${C.esc(C.t(labelKey))}</span>${vals.map((v, i) =>
           `<div class="repeat-row"><input data-f-list="${key}" type="${type}" value="${C.esc(v)}">${vals.length > 1 ? `<button type="button" data-del-row="${key}" data-row="${i}" aria-label="${C.esc(C.t("delete"))}">×</button>` : ""}</div>`).join("")}
-          <button type="button" class="add-field-btn" data-add-field="${key}">+ ${C.esc(C.t("add" + key[0].toUpperCase() + key.slice(1, -1)))}</button></div>`;
+          <button type="button" class="add-field-btn" data-add-field="${key}">+ ${C.esc(C.t(addKey))}</button></div>`;
       };
       body = fField(C, "kind", fSelect("kind", [["Person", C.t("person")], ["Company", C.t("company")]], d.kind || "Person")) +
         `<div class="two-col">${fField(C, "firstName", fInput("firstName", "text", d.firstName || ""))}${fField(C, "lastName", fInput("lastName", "text", d.lastName || ""))}</div>` +
@@ -742,7 +759,10 @@ export function confirmFlow(C) {
     }
     case "editEntry": {
       const e = C.state.timeEntries.find((x) => x.id === d.entryId);
-      if (e) { e.item = d.item; e.hours = num(d.hours); e.status = d.status; e.billing = d.status === "Billable" ? "Invoiced" : d.status === "Unbilled" ? "Unbilled" : "—"; }
+      // Editing never invoices work: a Billable entry keeps the billing it
+      // already had (Paid/Invoiced stay), a never-billed one stays
+      // Unbilled. Only a status change away from Billable resets the bucket.
+      if (e) { e.item = d.item; e.hours = num(d.hours); e.status = d.status; e.billing = d.status === "Billable" ? (e.billing === "Paid" || e.billing === "Invoiced" ? e.billing : "Unbilled") : d.status === "Unbilled" ? "Unbilled" : "—"; }
       break;
     }
     case "deleteEntry": C.state.timeEntries = C.state.timeEntries.filter((x) => x.id !== d.entryId); break;
@@ -836,7 +856,9 @@ export function handleInline(C, el) {
   if (ds.entryApprove) {
     if (!gate(C, "approveSuggestion")) return true;
     const e = C.state.timeEntries.find((x) => x.id === ds.entryApprove);
-    if (e) { e.status = "Billable"; e.billing = "Invoiced"; audit(C, "time:approveBillable", e.item); }
+    // Approving a suggestion as billable does not invoice it — it lands
+    // Unbilled until a bill is generated for it (same rule as a fresh log).
+    if (e) { e.status = "Billable"; e.billing = "Unbilled"; audit(C, "time:approveBillable", e.item); }
     rerender(); return true;
   }
   if (ds.entryEdit) {

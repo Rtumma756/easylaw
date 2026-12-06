@@ -107,7 +107,10 @@ main { max-width: 1080px; margin: 0 auto; padding: 0.5rem 1rem 3rem; }
 
 .facts { display: grid; grid-template-columns: 160px 1fr; gap: 0.35rem 0.9rem; margin: 0; }
 .facts dt { color: var(--muted); font-size: 0.92rem; }
-.facts dd { margin: 0; }
+/* Long unbroken tokens (emails) must wrap, not clip at the card edge:
+   the 1fr column's min-content is the full email, so without min-width: 0
+   + overflow-wrap the grid overflows the card and the address is cut off. */
+.facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 
 .budget-bar { height: 12px; background: var(--surface-muted); border-radius: 999px; overflow: hidden; }
 .budget-fill { height: 100%; background: var(--accent); border-radius: 999px; transition: width 0.3s ease; }
@@ -146,13 +149,20 @@ main { max-width: 1080px; margin: 0 auto; padding: 0.5rem 1rem 3rem; }
 .modal {
   background: var(--surface); border-radius: 12px; width: 100%; max-width: 560px;
   padding: 1.1rem 1.2rem; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+  /* The footer (Next/Confirm) must stay visible at any viewport height:
+     the modal is a flex column capped to the viewport, and only the body
+     scrolls. Before this, a tall step (New matter step 2: ~910px) pushed
+     the footer to the bottom edge at 1000px height and below the fold on
+     any shorter viewport — the overlay's own scroll was not reachable by a
+     normal page scroll, so the primary button looked missing. */
+  display: flex; flex-direction: column; max-height: calc(100vh - 4rem);
 }
-.modal-head { display: flex; align-items: center; justify-content: space-between; }
+.modal-head { display: flex; align-items: center; justify-content: space-between; flex: none; }
 .modal-head h2 { margin: 0; }
 .modal-head button { border: 0; background: none; font-size: 1.4rem; cursor: pointer; color: var(--muted); }
 .wizard-steps {
   list-style: none; display: flex; gap: 0.4rem; margin: 0.9rem 0; padding: 0;
-  overflow-x: auto; font-size: 0.9rem;
+  overflow-x: auto; font-size: 0.9rem; flex: none;
 }
 .wizard-steps li {
   display: flex; align-items: center; gap: 0.35rem; white-space: nowrap;
@@ -166,15 +176,16 @@ main { max-width: 1080px; margin: 0 auto; padding: 0.5rem 1rem 3rem; }
   background: var(--surface-muted); font-size: 0.8rem; font-weight: 700;
 }
 .wizard-steps li.active .step-n { background: var(--accent); color: var(--on-accent); }
-.wizard-body { margin: 0.6rem 0; }
+.wizard-body { margin: 0.6rem 0; overflow-y: auto; min-height: 0; }
 .field { display: block; margin-bottom: 0.8rem; border: 0; padding: 0; }
-.field > select, .field > input { display: block; width: 100%; margin-top: 0.25rem; }
-.field select, .field input {
+.field > select, .field > input, .field > textarea { display: block; width: 100%; margin-top: 0.25rem; }
+.field select, .field input, .field textarea {
   padding: 0.5rem 0.6rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
 }
+.field textarea { resize: vertical; }
 fieldset.field label { display: block; padding: 0.35rem 0; }
 fieldset.field legend { font-weight: 600; padding: 0; }
-.modal-foot { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1rem; }
+.modal-foot { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1rem; flex: none; }
 .modal-foot button { border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 0.5rem 0.9rem; cursor: pointer; }
 .modal-foot button.primary-btn { border: 0; }
 .wizard-error { color: #9b1c1c; background: #fdecec; border: 1px solid #f3c2c2; border-radius: 8px; padding: 0.5rem 0.7rem; }

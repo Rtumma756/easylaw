@@ -9,12 +9,12 @@ import {
 import { STRINGS } from "../i18n.js";
 import { buildSeed, matterFinance, firmTotals, SEED_VERSION } from "../seed.js";
 import {
-  summarizeFinance, summarizeFinanceFull, avgWeeklyFees, forecastRunway,
+  summarizeFinance, summarizeFinanceFull, summarizeBI, avgWeeklyFees, forecastRunway,
   retainerSummary, RATES, entryDollars, entryBilling, buildTimeEntry,
   findOverlap, fmtCAD, fmtHours,
 } from "../finance.js";
 import { canDo, LAWYER_ONLY_ACTIONS, roleLabelKey, canEditEntry } from "../permissions.js";
-import { billableActivities, billTotalForLines, trustAlert, conflictSearch, allTransactions, REPORT_TYPES, openFlow, confirmFlow } from "../fin.js";
+import { billableActivities, billTotalForLines, trustAlert, conflictSearch, allTransactions, REPORT_TYPES, openFlow, confirmFlow, handleInline } from "../fin.js";
 import { reportData, reportState, setReportSlice } from "../reports.js";
 import { stepArtHtml } from "../stepart.js";
 import { cascadeRows } from "../rules.js";
@@ -185,7 +185,7 @@ check("retainerSummary: received - used = balance", (() => {
 check("RATES: Research 300, Court prep 400, Client comm 250, Drafting 400, Admin 200",
   RATES.Research === 300 && RATES["Court prep"] === 400 && RATES["Client comm"] === 250 && RATES.Drafting === 400 && RATES.Admin === 200);
 check("entryDollars: Non-billable is $0", entryDollars({ status: "Non-billable", category: "Research", hours: 5 }) === 0);
-check("entryBilling: Billable without billing -> Invoiced", entryBilling({ status: "Billable" }) === "Invoiced");
+check("entryBilling: Billable without billing -> Unbilled (never Invoiced at log time)", entryBilling({ status: "Billable" }) === "Unbilled");
 check("buildTimeEntry rejects future date", buildTimeEntry({ matter: seed.matters[0], category: "Research", item: "x", date: "2999-01-01", durationMin: 60, owner: "u-tremblay", today: iso(new Date()) }).ok === false);
 check("buildTimeEntry rejects end before start", buildTimeEntry({ matter: seed.matters[0], category: "Research", item: "x", date: iso(new Date()), startMin: 600, endMin: 540, owner: "u-tremblay" }).ok === false);
 check("buildTimeEntry: fixed-fee matter time is Non-billable by arrangement",
@@ -301,7 +301,7 @@ check("entryDollars ignores a stored rate on Non-billable entries",
   check("contingency matter: new time Non-billable by arrangement, $0",
     cc.ok && cc.entry.status === "Non-billable" && cc.entry.byArrangement === "Contingency" && entryDollars(cc.entry) === 0);
   const bill = buildTimeEntry({ ...base, status: "Billable" });
-  check("Billable entry lands in the Invoiced bucket", bill.ok && bill.entry.billing === "Invoiced");
+  check("Billable entry lands in the Unbilled bucket (Invoiced only when a bill is generated)", bill.ok && bill.entry.billing === "Unbilled");
   const unb = buildTimeEntry({ ...base, status: "Unbilled" });
   check("Unbilled entry lands in the Unbilled bucket", unb.ok && unb.entry.billing === "Unbilled");
 }
@@ -516,6 +516,97 @@ check("fin.js stays under the 90KB single-file upload cap (Reports split out in 
     !!nc && nc.email === "a@example.ca" && nc.phone === "416-555-0001");
   check("seed reconciliation unchanged after the contact create",
     firmTotals(cState).billed === 14500 && firmTotals(cState).collected === 7500);
+}
+
+// ---- 16. Fix round (Dec 5, 2026 UAT): billing honesty, trust "All",
+// modal footer, contact-email wrap, DocketCA Why link ----
+{
+  const today = iso(new Date());
+  const m147 = seed.matters.find((m) => m.id === "m-0147");
+  const mockC = (s) => ({
+    state: s, save() {}, setFlash() {}, render() {},
+    t: (k) => STRINGS.en[k] ?? k, todayISO: () => today,
+    matterById: (id) => s.matters.find((m) => m.id === id),
+    contactById: (id) => s.contacts.find((c) => c.id === id),
+    userById: (id) => s.users.find((u) => u.id === id),
+    me: () => s.users[0],
+  });
+  // 3a. A newly logged billable entry is Unbilled, never Invoiced.
+  const logged = buildTimeEntry({ matter: m147, category: "Research", item: "UAT $600 probe", date: today, durationMin: 120, owner: "u-tremblay", today, status: "Billable" });
+  check("fix: newly logged Billable entry reads Unbilled (not Invoiced)",
+    logged.ok && logged.entry.billing === "Unbilled" && entryDollars(logged.entry) === 600);
+  const s2 = structuredClone(seed);
+  s2.timeEntries.push({ ...logged.entry, matterId: "m-0147" });
+  check("fix: after logging $600, firm Billed stays $14,500 and Unbilled is $4,200",
+    firmTotals(s2).billed === 14500 && firmTotals(s2).unbilled === 4200,
+    `got billed ${firmTotals(s2).billed} unbilled ${firmTotals(s2).unbilled}`);
+  check("fix: Reports Billed (summarizeBI, entry level) stays $11,000 after logging $600 — agrees with Invoices Invoiced once the $3,500 fixed fee is added by reportData",
+    (() => {
+      const fin = {};
+      for (const m of s2.matters) fin[m.id] = { entries: s2.timeEntries.filter((e) => e.matterId === m.id), budget: m.budget, trust: 0 };
+      const bi = summarizeBI(s2.matters, fin, {}, s2.users);
+      return bi.rows.reduce((a, r) => a + r.billed, 0) === 11000 && bi.unbilled === 4200;
+    })());
+  check("fix: Billed + Unbilled = total work value after logging $600",
+    firmTotals(s2).billed + firmTotals(s2).unbilled === firmTotals(s2).totalWorkValue);
+  // 3b. The $600 line now appears in bill generation for Singh.
+  check("fix: bill generation for Singh now includes the freshly logged $600 line (3 lines, $1,850)",
+    (() => {
+      const lines = billableActivities(s2, "c-singh");
+      return lines.length === 3 && billTotalForLines(lines) === 1850 && lines.some((l) => l.amount === 600);
+    })(), JSON.stringify(billableActivities(s2, "c-singh")));
+  // Generating the bill is what flips entries to Invoiced.
+  openFlow("bill", { clientId: "c-singh", theme: "Standard" });
+  confirmFlow(mockC(s2));
+  check("fix: generating the bill flips the logged entry to Invoiced and creates the $1,850 draft invoice",
+    s2.timeEntries.find((e) => e.item === "UAT $600 probe").billing === "Invoiced"
+    && s2.invoices.some((i) => i.total === 1850 && i.status === "Draft"));
+  check("fix: after the bill, firm Billed is $16,100 (14,500 + 1,000 time + 600 time) and Unbilled is $2,600",
+    firmTotals(s2).billed === 16100 && firmTotals(s2).unbilled === 2600,
+    `got billed ${firmTotals(s2).billed} unbilled ${firmTotals(s2).unbilled}`);
+  // Editing never invoices work and never un-invoices it.
+  const s3 = structuredClone(seed);
+  openFlow("editEntry", { entryId: "te-0147-1", item: "Legal research — edited", hours: 10, status: "Billable" });
+  confirmFlow(mockC(s3));
+  check("fix: editing a Billable entry keeps its Invoiced billing",
+    s3.timeEntries.find((e) => e.id === "te-0147-1").billing === "Invoiced");
+  openFlow("editEntry", { entryId: "te-0147-4", item: "Client call — edited", hours: 4, status: "Billable" });
+  confirmFlow(mockC(s3));
+  check("fix: editing an Unbilled entry to Billable leaves it Unbilled",
+    s3.timeEntries.find((e) => e.id === "te-0147-4").billing === "Unbilled");
+  // Approving a suggestion as billable does not invoice it.
+  const s4 = structuredClone(seed);
+  handleInline(mockC(s4), { dataset: { entryApprove: "te-0147-4" } });
+  check("fix: approving a suggestion as billable lands it Unbilled (not Invoiced)",
+    (() => { const e = s4.timeEntries.find((x) => x.id === "te-0147-4"); return e.status === "Billable" && e.billing === "Unbilled"; })());
+  // 2. Trust "All" is the firm aggregate.
+  check("fix: trust 'All' aggregates the whole firm (Received 11,000 / Used 4,000 / Balance 7,000)",
+    (() => { const r = retainerSummary(seed.trustTx); return r.received === 11000 && r.used === 4000 && r.balance === 7000; })());
+  check("fix: trust ledger renders the firm aggregate when the filter is All (no first-matter fall-back)",
+    finJs.includes('mod.accMatter === "All"') && finJs.includes("retainerSummary(C.state.trustTx)"));
+  // 6. Forecast value is weeks only; the depletion date rides in the sub line.
+  check("fix: forecast stat value is weeks only; the depletion date rides in the sub line",
+    finJs.includes('${fc.expected.weeks} ${C.t("weeks")}`') && finJs.includes('C.t("depletes")'));
+  check("fix: 'depletes' i18n key present EN+FR",
+    "depletes" in STRINGS.en && "depletes" in STRINGS.fr);
+  // 1. Modal footer always visible; textarea is a full-width block field.
+  const css = fs.readFileSync(new URL("../styles.css", import.meta.url), "utf-8");
+  check("fix: modal is a flex column capped to the viewport with a scrolling body (footer always visible)",
+    css.includes("max-height: calc(100vh - 4rem)") && css.includes("overflow-y: auto; min-height: 0;"));
+  check("fix: textareas are full-width block fields like inputs (matter description no longer inline)",
+    css.includes(".field > textarea") && css.includes(".field textarea { resize: vertical; }"));
+  // 5. Contact emails wrap instead of clipping.
+  check("fix: .facts dd wraps long unbroken tokens (contact emails no longer clip at the card edge)",
+    css.includes("overflow-wrap: anywhere"));
+  // 7. Why-panel DocketCA link no longer promises a specific deadline
+  // (DocketCA has no deep-link route — no hash/query routing in its app).
+  check("fix: Why-panel DocketCA link is honest about landing on the home page",
+    STRINGS.en.openInDocketcaWhy === "Open DocketCA — deadline, rule and financial views"
+    && !STRINGS.en.openInDocketcaWhy.includes("this deadline")
+    && STRINGS.fr.openInDocketcaWhy === "Ouvrir DocketCA — vues des échéances, des règles et des finances");
+  // 3 (labels). Reports shows the reconciliation line.
+  check("fix: Reports shows the Billed + Unbilled = total work value line",
+    fs.readFileSync(new URL("../reports.js", import.meta.url), "utf-8").includes('} = ${C.esc(C.t("totalWorkValue"))}'));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

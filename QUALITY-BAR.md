@@ -159,7 +159,7 @@ session; nothing was created, saved, sent, invited or paid there.
   Time & expenses, Invoices, Accounts, Docketing, Client updates, Reports,
   Create (+) remaining ten items, Start timer, Users/roles enforcement,
   Matters/Contacts create-edit, in-module connected-app links).
-  Suites: regression 214/214, DOM smoke 110/110, viewport-390 44/44.
+  Suites: regression 233/233, DOM smoke 121/121, viewport-390 44/44.
 - **Calendar:** Month/Week/Day/List views; new event in Clio's field order
   (Title, All day, Start/End, Event type, Matter, Calendar, Location,
   Attendees, Description); calendars My, Firm, Tasks, Statute of
@@ -178,10 +178,20 @@ session; nothing was created, saved, sent, invited or paid there.
   entry point via `window.openTimeWizard`, entry edit/delete with the
   owner-or-lawyer gate ("Needs a lawyer" block + audit entry), approve-as-
   billable is lawyer-only, Manage categories.
+- **Billing honesty (fix round, Dec 5, 2026):** a billable entry reads
+  "Billable · Unbilled" from log time until a bill is actually generated
+  for it — it is NEVER "Invoiced" merely for being logged. Reports'
+  Billed counts only Paid/Invoiced billing, so it agrees with Invoices'
+  Invoiced ($14,500 on the seed), and Reports shows the "Billed +
+  Unbilled = total work value" line. Bill generation derives its lines
+  from the ledger, so freshly logged billable time appears as a billable
+  line (smoke: Singh 3 lines $1,850 after logging $600). Editing an entry
+  never invoices or un-invoices it; approving a suggestion as billable
+  lands it Unbilled. Generating a bill is the ONLY path to "Invoiced".
 - **Invoices (bill generation):** "Generate bills from your firm's
   billable activities", select clients, Bill for Matters/Clients toggle,
   bill settings, "Show only clients with billable activities"; no invoice
-  until billable time/expenses exist. Singh: 2 lines $1,250; Rossi: 2
+  until billable time/expenses exist. Seed: Singh: 2 lines $1,250; Rossi: 2
   lines $645; Nguyen: 2 lines $2,000; firm-wide $3,895 — asserted in the
   suite. Record payment updates Collected/Outstanding everywhere
   (smoke: INV-2026-001 paid → collected $7,500 → $12,100); write-offs
@@ -190,12 +200,32 @@ session; nothing was created, saved, sent, invited or paid there.
   tabs; Operating + Trust demo accounts; reconciliation toggle per
   transaction; trust ledger per matter with retainer forecast
   (`forecastRunway`), 75%/90% alerts, draft replenishment request with
-  lawyer approval. Trust is NEVER revenue and NEVER budget — asserted.
+  lawyer approval. The Matter filter's "All" is the firm aggregate
+  (Received $11,000 / Used $4,000 / Balance $7,000, every matter's rows,
+  firm forecast) — never a silent fall-back to the first matter. The
+  forecast card shows weeks in the value and the depletion date in the sub
+  line, so value and date never split across lines. Trust is NEVER revenue
+  and NEVER budget — asserted.
 - **Docketing:** ON Rule 3.01 chart + BC/AB/FC demo sets, cascade preview
   (accept moves the trigger and rebuilds chart deadlines from the engine),
   Why panel with rule sentence + steps + verification history; every rule
   set and date marked DEMO — not lawyer-verified; DocketCA links in the
   module, every Why panel, matter deadline lists and calendar entries.
+- **Modals (fix round, Dec 5, 2026):** every flow dialog is a flex
+  column capped to the viewport (`max-height: calc(100vh - 4rem)`) with a
+  scrolling body, so the footer — Back / Cancel / Next / Confirm — is
+  always visible at any viewport height (smoke asserts Next/Confirm inside
+  a 1920×800 viewport for the New matter wizard's tallest step and the New
+  bill review). Textareas are full-width block fields like inputs (the New
+  matter description no longer sits inline and centred). Contact-card
+  emails wrap (`overflow-wrap: anywhere`) instead of clipping at the card
+  edge. The contact form's buttons read "+ Add email / + Add phone /
+  + Add address" (the "addAddresse" key leak is fixed).
+- **DocketCA links (fix round, Dec 5, 2026):** the Why-panel link reads
+  "Open DocketCA — deadline, rule and financial views" — it no longer
+  promises a specific deadline, because DocketCA has no deep-link route
+  (no hash/query routing in its app); the link lands on the DocketCA home
+  page.
 - **Client updates:** drafts per matter in EN + FR with real preview text;
   drafts only, nothing sends.
 - **Reports:** Clio's 12, computed from the shared ledger, one slice state
@@ -288,11 +318,12 @@ session; nothing was created, saved, sent, invited or paid there.
   contingency $0 paths, the entryDollars fallback, and seed reconciliation
   unchanged (firm billed still $14,500). DOM smoke runs the wizard end to
   end through BOTH scaffold entry points (Create menu + Today Log time):
-  Activity-rate entry 2 h × $300 = $600 lands in the ledger (M-0147 billed
-  $6,600 → $7,200; Today shows 2 h · $600), Matter-rate entry 1 h × $300
-  = $300 (Today 3 h · $900), fixed-fee entry $0 with M-0151 billed
-  unchanged at $3,500. Today shows today's logged time (hours + amount).
-  390px sweep covers the wizard (steps 1–2, zero overflow, cancel clean).
+  Activity-rate entry 2 h × $300 = $600 lands in the ledger as Unbilled
+  (M-0147 billed stays $6,600, unbilled $1,000 → $1,600; Today shows
+  2 h · $600), Matter-rate entry 1 h × $300 = $300 (Today 3 h · $900),
+  fixed-fee entry $0 with M-0151 billed unchanged at $3,500. Today shows
+  today's logged time (hours + amount). 390px sweep covers the wizard
+  (steps 1–2, zero overflow, cancel clean).
 - Clio naming: Today (not Dashboard), Manage (not Settings), nav in Clio
   order with only built items clickable; no Grow/Work/Online payments UI.
   Create menu in Clio order with only "New time entry" built.

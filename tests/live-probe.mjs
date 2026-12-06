@@ -75,5 +75,31 @@ for (const url of ["https://docketca.vercel.app", "https://legal-help-app.vercel
     check(`${url} returns 200`, false, String(e).slice(0, 120));
   }
 }
+// Fix round (Dec 5 UAT): billing honesty, trust "All", modal footer,
+// contact-email wrap, DocketCA Why link.
+const stylesCss = (await get("/styles.css")).text;
+check("styles.css served caps the modal to the viewport with a scrolling body (footer always visible)",
+  stylesCss.includes("max-height: calc(100vh - 4rem)") && stylesCss.includes("overflow-y: auto; min-height: 0;"));
+check("styles.css served makes textareas full-width block fields",
+  stylesCss.includes(".field > textarea"));
+check("styles.css served wraps long tokens in .facts dd (contact emails)",
+  stylesCss.includes("overflow-wrap: anywhere"));
+check("fin.js served aggregates trust when the filter is All (no first-matter fall-back)",
+  finJs.includes('mod.accMatter === "All"') && finJs.includes("retainerSummary(C.state.trustTx)"));
+check("fin.js served keeps the forecast value to weeks only with the date in the sub line",
+  finJs.includes('${fc.expected.weeks} ${C.t("weeks")}`') && finJs.includes('C.t("depletes")'));
+check("fin.js served maps the address add-button to the addAddress key (no addAddresse)",
+  finJs.includes('addresses: "addAddress"') && !finJs.includes("addAddresse"));
+const financeJs = (await get("/finance.js")).text;
+check("finance.js served logs billable entries as Unbilled (never Invoiced at log time)",
+  financeJs.includes('billing: finalStatus === "Billable" ? "Unbilled"'));
+check("finance.js served counts Billed only for Paid/Invoiced billing in summarizeBI",
+  financeJs.includes('(entryBilling(e) === "Paid" || entryBilling(e) === "Invoiced")) ? d : 0;'));
+const reportsJs2 = (await get("/reports.js")).text;
+check("reports.js served shows the Billed + Unbilled = total work value line",
+  reportsJs2.includes('} = ${C.esc(C.t("totalWorkValue"))}'));
+check("i18n.js served rewords the Why-panel DocketCA link (no specific-deadline promise)",
+  i18n.includes("Open DocketCA — deadline, rule and financial views") && !i18n.includes("Open this deadline in DocketCA"));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

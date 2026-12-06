@@ -78,6 +78,12 @@ check("Matter detail shows documents note (metadata only)", detail.includes("Doc
 await page.click('[data-nav="contacts"]');
 await page.waitForTimeout(400);
 check("Contacts list renders 6 contacts", (await page.locator("#view-contacts .contact-card").count()) === 6);
+check("contact card long email wraps instead of clipping", await page.evaluate(() => {
+  const card = [...document.querySelectorAll(".contact-card")].find((c) => c.innerText.includes("Harpreet Singh"));
+  if (!card) return false;
+  const dd = [...card.querySelectorAll("dd")].find((d) => d.innerText.includes("harpreet.singh@example.ca"));
+  return !!dd && dd.scrollWidth <= dd.clientWidth + 1;
+}));
 check("Contacts show linked matters", (await page.locator("#view-contacts").innerText()).includes("M-2026-0147"));
 
 // Manage: Connected apps.
@@ -149,15 +155,20 @@ check("live amount shows 2 h x $300 = $600", (await page.locator("#wiz-amount").
 await page.click("#wiz-next");
 await page.waitForTimeout(300);
 const review = await page.locator(".wizard-body").innerText();
-check("review shows duration, rate, amount and billing", review.includes("2 h") && review.includes("$300/h") && review.includes("$600") && review.includes("Invoiced"));
+check("review shows duration, rate, amount and billing as Billable · Unbilled (never Invoiced at log time)", review.includes("2 h") && review.includes("$300/h") && review.includes("$600") && review.includes("Billable") && review.includes("Unbilled") && !review.includes("Invoiced"));
 await page.click("#wiz-confirm");
 await page.waitForTimeout(500);
 check("entry saved flash shows", (await page.locator(".flash").innerText()).includes("Time entry saved"));
 check("Today now shows 2 h logged today", (await page.locator("#view-today").innerText()).includes("2 h · $600"));
-// The entry landed in the shared ledger: M-0147 billed 6,600 -> 7,200.
+// The entry landed in the shared ledger as Unbilled: M-0147 billed stays
+// 6,600, unbilled grows 1,000 -> 1,600 (nothing is "Invoiced" yet).
 await page.click('a[href="#/matter/m-0147"]');
 await page.waitForTimeout(400);
-check("M-0147 billed is now $7,200 in the ledger", (await page.locator("#view-matter-detail").innerText()).includes("$7,200"));
+const detailStats = await page.evaluate(() => [...document.querySelectorAll("#view-matter-detail .stat")].map((s) => s.innerText));
+const unbStat = detailStats.find((s) => s.startsWith("Unbilled"));
+check("M-0147 billed stays $6,600 and unbilled is $1,600 after logging (not yet invoiced)",
+  (await page.locator("#view-matter-detail").innerText()).includes("Billed $6,600") && !!unbStat && unbStat.includes("$1,600"),
+  detailStats.join(" | "));
 
 // Entry point 2: the Today "Log time" action, Matter rate option.
 await page.goto(base + "/#/today", { waitUntil: "networkidle" });
@@ -255,20 +266,21 @@ await page.goto(base + "/#/invoices", { waitUntil: "networkidle" });
 await page.waitForTimeout(400);
 check("Invoices shows the bill-generation flow", (await page.locator("#view-invoices").innerText()).includes("Generate bills from your firm's billable activities"));
 check("Invoices shows collected $7,500 / outstanding $7,000", (await page.locator("#view-invoices").innerText()).includes("$7,500") && (await page.locator("#view-invoices").innerText()).includes("$7,000"));
-// Bill generation: Singh has $1,000 unbilled time + $250 expense = $1,250.
+// Bill generation: Singh has $1,000 unbilled time + the freshly logged $600
+// (now Unbilled, so it appears as a billable line) + $250 expense = $1,850.
 await page.click('#view-invoices [data-action="open-flow"][data-flow="bill"]');
 await page.waitForTimeout(400);
 await page.selectOption('select[data-f="clientId"]', "c-singh");
 await page.waitForTimeout(300);
-check("bill step 1 shows 2 billable lines totalling $1,250", (await page.locator("#flow-overlay").innerText()).includes("$1,250"));
+check("bill step 1 shows 3 billable lines totalling $1,850", (await page.locator("#flow-overlay").innerText()).includes("$1,850"));
 await page.click("#flow-next");
 await page.waitForTimeout(300);
 await page.click("#flow-next");
 await page.waitForTimeout(300);
-check("bill review shows the $1,250 total", (await page.locator("#flow-overlay").innerText()).includes("$1,250"));
+check("bill review shows the $1,850 total", (await page.locator("#flow-overlay").innerText()).includes("$1,850"));
 await page.click("#flow-confirm");
 await page.waitForTimeout(500);
-check("draft invoice INV-2026-106 created for $1,250", (await page.locator("#view-invoices").innerText()).includes("INV-2026-106"));
+check("draft invoice INV-2026-106 created for $1,850", (await page.locator("#view-invoices").innerText()).includes("INV-2026-106"));
 // Record payment on INV-2026-001 ($4,600 Sent) -> Paid; collected becomes $12,100.
 await page.click('[data-pay-invoice="inv-001"]');
 await page.waitForTimeout(400);
@@ -290,6 +302,21 @@ check("Accounts states trust is never revenue", (await page.locator("#view-accou
 await page.click('[data-acc-tab="trust"]');
 await page.waitForTimeout(300);
 check("Trust ledger shows M-0147 balance $3,000", (await page.locator("#view-accounts").innerText()).includes("$3,000"));
+await page.selectOption("#acc-matter", "All");
+await page.waitForTimeout(300);
+check("Trust ledger 'All' shows the firm aggregate $11,000 / $4,000 / $7,000",
+  (await page.locator("#view-accounts").innerText()).includes("$11,000")
+  && (await page.locator("#view-accounts").innerText()).includes("$4,000")
+  && (await page.locator("#view-accounts").innerText()).includes("$7,000"));
+check("Trust ledger 'All' lists every matter's rows (6 transactions)",
+  (await page.locator("#view-accounts tbody tr").count()) === 6);
+check("Trust forecast keeps value and date together (value is weeks only, date in the sub line)", await page.evaluate(() => {
+  const stats = [...document.querySelectorAll("#view-accounts .stat")].map((s) => s.innerText);
+  const fc = stats.find((s) => s.startsWith("Forecast"));
+  if (!fc) return false;
+  const lines = fc.split("\n");
+  return /^\d+(\.\d+)? weeks$/.test((lines[1] || "").trim()) && (lines[2] || "").includes("Depletes");
+}));
 await page.click('[data-acc-tab="reconciliation"]');
 await page.waitForTimeout(300);
 await page.click('[data-reconcile="pay-001"]');
@@ -303,6 +330,10 @@ check("Docketing carries the DEMO — not lawyer-verified badge", (await page.lo
 await page.click('[data-dock-why-chart="on-defence"]');
 await page.waitForTimeout(300);
 check("Why panel shows the rule math", (await page.locator("#why-panel").innerText()).includes("Exclude the first day"));
+check("Why panel DocketCA link is honest (opens DocketCA, no specific-deadline promise)", await page.evaluate(() => {
+  const a = [...document.querySelectorAll("#why-panel a")].find((x) => x.href === "https://docketca.vercel.app/");
+  return !!a && a.innerText.includes("Open DocketCA");
+}));
 
 await page.goto(base + "/#/updates", { waitUntil: "networkidle" });
 await page.waitForTimeout(400);
@@ -429,11 +460,62 @@ await page.fill("#conflict-query", "Singh");
 await page.waitForTimeout(400);
 check("conflict search finds Singh", (await page.locator("#view-contacts").innerText()).includes("Harpreet Singh"));
 
+// ---- Modal footer always visible (UAT: primary button clipped) ----
+// Matter step 2 is ~910px tall, so at a short viewport the footer used to
+// sit below the fold with the overlay's scroll out of reach. The modal is
+// now a flex column capped to the viewport with a scrolling body.
+await page.setViewportSize({ width: 1920, height: 800 });
+await page.goto(base + "/#/matters", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+await page.click('#view-matters [data-action="open-flow"][data-flow="matter"]');
+await page.waitForTimeout(400);
+const matterNext1 = await page.locator("#flow-next").boundingBox();
+check("New matter wizard step 1: Next is inside the viewport at 1920x800",
+  !!matterNext1 && matterNext1.y >= 0 && matterNext1.y + matterNext1.height <= 800, JSON.stringify(matterNext1));
+const taBox = await page.locator('textarea[data-f="name"]').boundingBox();
+const modalBox = await page.locator("#flow-overlay .modal").boundingBox();
+check("New matter description field is full-width (not a centred inline box)",
+  !!taBox && !!modalBox && taBox.width > modalBox.width * 0.8, JSON.stringify(taBox));
+await page.selectOption('select[data-f="client"]', { index: 1 });
+await page.fill('textarea[data-f="name"]', "Smoke matter");
+await page.click("#flow-next");
+await page.waitForTimeout(300);
+const matterNext2 = await page.locator("#flow-next").boundingBox();
+check("New matter wizard step 2 (tallest): Next is inside the viewport at 1920x800",
+  !!matterNext2 && matterNext2.y >= 0 && matterNext2.y + matterNext2.height <= 800, JSON.stringify(matterNext2));
+await page.click("#flow-cancel");
+await page.waitForTimeout(300);
+await page.goto(base + "/#/invoices", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+await page.click('#view-invoices [data-action="open-flow"][data-flow="bill"]');
+await page.waitForTimeout(400);
+const billNext = await page.locator("#flow-next").boundingBox();
+check("New bill dialog step 1: Next is inside the viewport at 1920x800",
+  !!billNext && billNext.y >= 0 && billNext.y + billNext.height <= 800, JSON.stringify(billNext));
+await page.selectOption('select[data-f="clientId"]', "c-singh");
+await page.waitForTimeout(300);
+await page.click("#flow-next");
+await page.waitForTimeout(300);
+await page.click("#flow-next");
+await page.waitForTimeout(300);
+const billConfirm = await page.locator("#flow-confirm").boundingBox();
+check("New bill review: Confirm is inside the viewport at 1920x800",
+  !!billConfirm && billConfirm.y >= 0 && billConfirm.y + billConfirm.height <= 800, JSON.stringify(billConfirm));
+await page.click("#flow-cancel");
+await page.waitForTimeout(300);
+await page.setViewportSize({ width: 1280, height: 900 });
+
 // New person with repeatable email / phone / address (Clio's Add fields).
+await page.goto(base + "/#/contacts", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
 await page.click("#create-btn");
 await page.waitForTimeout(300);
 await page.click('[data-create="newContact"]');
 await page.waitForTimeout(400);
+check("contact form add buttons read '+ Add email / phone / address'",
+  (await page.locator('[data-add-field="emails"]').innerText()) === "+ Add email"
+  && (await page.locator('[data-add-field="phones"]').innerText()) === "+ Add phone"
+  && (await page.locator('[data-add-field="addresses"]').innerText()) === "+ Add address");
 await page.fill('input[data-f="firstName"]', "Test");
 await page.fill('input[data-f="lastName"]', "Person");
 await page.locator('input[data-f-list="emails"]').nth(0).fill("a@example.ca");

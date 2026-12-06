@@ -186,7 +186,9 @@ function wizardComputed() {
   }
   const status = byArrangement ? "Non-billable" : wizard.status;
   const amount = status === "Non-billable" ? 0 : hours * rate;
-  const billing = status === "Billable" ? "Invoiced" : status === "Unbilled" ? "Unbilled" : "—";
+  // Billable work shows Unbilled until a bill is generated for it — never
+  // "Invoiced" at log time (see finance.js entryBilling).
+  const billing = status === "Billable" ? "Unbilled" : status === "Unbilled" ? "Unbilled" : "—";
   return { matter: m, hours, minutes, rate, rateSource, amount, byArrangement, status, billing };
 }
 function wizardOverlap() {
@@ -624,10 +626,11 @@ function wireWizard() {
       render(); return;
     }
     // The entry lands as a first-class record in the shared ledger, in the
-    // right billing bucket (Billable → Invoiced). Edit/delete stays
-    // owner-or-lawyer (canEditEntry + the Needs-a-lawyer block) and is
-    // enforced by Agent 2's Time & expenses module, which owns entry
-    // edit/delete. The clerk CAN log time — no gate on this wizard.
+    // right billing bucket (Billable → Unbilled until a bill is generated
+    // for it). Edit/delete stays owner-or-lawyer (canEditEntry + the
+    // Needs-a-lawyer block) and is enforced by Agent 2's Time & expenses
+    // module, which owns entry edit/delete. The clerk CAN log time — no
+    // gate on this wizard.
     state.timeEntries.push({ ...res.entry, matterId: c.matter.id });
     saveState(state);
     if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }

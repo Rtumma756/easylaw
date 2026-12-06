@@ -87,14 +87,15 @@ export function renderReports(C) {
   // KPI cards from the SAME sliced aggregation as the charts and tables
   // below (bi) — collected, outstanding, unbilled, utilization and trust
   // all follow the slice.
+  const billedTotal = bi.rows.reduce((a, r) => a + r.billed, 0);
   const kpis = `<div class="stats-grid">
     ${C.statCard(C.t("collected"), fmtCAD(bi.collected), C.t("sliceApplied"))}
     ${C.statCard(C.t("outstanding"), fmtCAD(bi.outstanding), "")}
     ${C.statCard(C.t("unbilled"), fmtCAD(bi.unbilled), "")}
     ${C.statCard(C.t("utilization"), bi.utilization + "%", `${fmtHours(bi.recordedHours)} / ${fmtHours(bi.totalHours)}`)}
     ${C.statCard(C.t("firmTrust"), fmtCAD(bi.trust), C.t("trustNeverRevenue"))}
-    ${C.statCard(C.t("billed"), fmtCAD(bi.rows.reduce((a, r) => a + r.billed, 0)), "")}
-  </div>`;
+    ${C.statCard(C.t("billed"), fmtCAD(billedTotal), "")}
+  </div><p class="muted">${fmtCAD(billedTotal)} ${C.esc(C.t("billed"))} + ${fmtCAD(bi.unbilled)} ${C.esc(C.t("unbilled"))} = ${C.esc(C.t("totalWorkValue"))} ${fmtCAD(billedTotal + bi.unbilled)}</p>`;
   let body = "";
   const areaRows = Object.entries(bi.byArea).map(([k, v]) => ({ label: C.t(C.areaKey(k)), value: v.dollars }));
   const lawyerRows = Object.entries(bi.byLawyer).map(([k, v]) => ({ label: C.userById(k).name, value: v.dollars }));

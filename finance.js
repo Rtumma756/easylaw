@@ -61,9 +61,16 @@ export function fmtHours(h) {
 // retainer tracking and firm-wide BI. Trust is NEVER revenue or budget.
 
 // Billing state of a billable entry: "Paid" (collected) | "Invoiced" (outstanding) | "Unbilled".
+// A billable entry is Unbilled until a bill is actually generated for it —
+// the bill-generation flow is the ONLY place that sets "Invoiced" (fin.js
+// case "bill"). An entry must never read "Invoiced" merely because it was
+// logged as billable: that overstated Billed and hid the work from the
+// billable-lines list. Entries without a stored billing field default to
+// "Unbilled" for the same reason (seed entries all carry explicit billing,
+// so the seed figures are unchanged).
 export function entryBilling(e) {
   if (e.status === "Non-billable") return "—";
-  return e.billing || (e.status === "Billable" ? "Invoiced" : "Unbilled");
+  return e.billing || "Unbilled";
 }
 
 // ---- Matter-wise time docketing: build a real docket entry ----
@@ -114,7 +121,9 @@ export function buildTimeEntry({ matter, category, item, date, startMin, endMin,
     id: `te-${Date.now()}`,
     date, item: String(item).trim(), category, hours,
     status: finalStatus, owner,
-    billing: finalStatus === "Billable" ? "Invoiced" : finalStatus === "Unbilled" ? "Unbilled" : "—",
+    // Billable work starts Unbilled — it becomes "Invoiced" only when a
+    // bill is generated for it (fin.js case "bill"), never at log time.
+    billing: finalStatus === "Billable" ? "Unbilled" : finalStatus === "Unbilled" ? "Unbilled" : "—",
     rate, rateSource,
   };
   if (startMin != null && endMin != null) { entry.startMin = startMin; entry.endMin = endMin; }
@@ -239,7 +248,13 @@ export function summarizeBI(matters, finance, slice = {}, users = []) {
       const d = entryDollars(e);
       const costRate = (users.find((u) => u.id === e.owner) || {}).costRate || 0;
       const cost = e.hours * costRate;
-      mBilled += e.status === "Billable" ? d : 0;
+      // "Billed" means actually billed: billable work whose billing state
+      // is Paid or Invoiced. Billable-but-Unbilled work is NOT billed —
+      // it belongs in Unbilled, so Billed + Unbilled = total work value and
+      // Reports' Billed agrees with Invoices' Invoiced (both $14,500 on
+      // the seed). The old line counted every Billable-status entry, so a
+      // freshly logged entry inflated Billed before any bill existed.
+      mBilled += (e.status === "Billable" && (entryBilling(e) === "Paid" || entryBilling(e) === "Invoiced")) ? d : 0;
       mCollected += entryBilling(e) === "Paid" ? d : 0;
       mUnbilled += (e.status === "Unbilled" || (e.status === "Billable" && entryBilling(e) === "Unbilled")) ? d : 0;
       mHours += e.hours;
