@@ -46,6 +46,41 @@ untested live flow is unfinished work.
     listed as clickable nav items; Agent 2 adds each nav item as it builds
     the module.
 
+## Time entry — the core flow (user direction, Dec 5, 2026)
+
+Docket time entry is the core of EasyLaw, not a side module. It is first-class
+and prominent:
+
+- **Three entry points, all opening the same wizard:** (1) the + Create menu
+  ("New time entry", first item, in Clio order); (2) the Today dashboard (a
+  prominent "Log time" action); (3) the Time & expenses module — Agent 2's
+  job; the wizard is exposed as `window.openTimeWizard` so Agent 2 opens it
+  with no changes. Reachable in one tap from the main screen.
+- **The wizard:** Matter → Activity → Time → Review, with Clio's field set
+  (Date, Duration, Matter, Description, Activity category, Rate,
+  Billable/Non-billable, Add timer — a real running timer that fills the
+  duration on stop). Amount shown live (hours × rate); the review shows
+  duration, rate, amount and billing before confirming. A matter must exist
+  before a rate/entry can complete.
+- **Rate options (same shape as DocketCA, so the two apps agree):** Activity
+  rate (default — Research $300, Court prep $400, Client comm $250,
+  Drafting $400, Admin $200) / Matter rate (the matter's hourlyRate:
+  M-0147 $350/h, M-0155 $300/h; n/a for Fixed fee / Contingency) / Custom
+  rate (user-entered $/h, must be > 0). The chosen rate and its source
+  (Activity | Matter | Custom) are stored on the entry. `entryDollars`
+  prefers the stored rate and falls back to the activity rate table, so the
+  seed entries (no stored rate) price exactly as the spec's seed tables say.
+- **Billing buckets:** Billable → Invoiced on confirm; Non-billable tracked
+  separately. Fixed-fee / Contingency matters record new time as
+  Non-billable by arrangement ($0) regardless of the rate choice — never
+  silently billed.
+- **Today shows today's logged time** (hours + amount), computed from the
+  ledger, updating when a new entry is logged.
+- **Permissions:** the clerk CAN log time (same model as DocketCA). Entry
+  edit/delete is owner-or-lawyer with the "Needs a lawyer" block + audit
+  entry — enforced by Agent 2's Time & expenses module, which owns entry
+  edit/delete.
+
 ## Clio map alignment (Dec 5, 2026 — from inside the signed-in trial, 7:21–7:25 p.m. EST)
 
 EasyLaw adopts Clio's navigation names, module names, field orders and the
@@ -135,14 +170,36 @@ session; nothing was created, saved, sent, invited or paid there.
 - Connected apps: DocketCA + Legal Help links in Manage with exact hrefs and
   `target="_blank"`; live probe verifies both URLs return 200.
 - i18n: EN/FR identical key sets; shell keys present in both languages.
+- Time entry wizard (core flow): Matter → Activity → Time → Review with
+  live amount, rate options (Activity / Matter / Custom) and the fixed-fee
+  $0 path — regression covers each rate option, the fixed-fee and
+  contingency $0 paths, the entryDollars fallback, and seed reconciliation
+  unchanged (firm billed still $14,500). DOM smoke runs the wizard end to
+  end through BOTH scaffold entry points (Create menu + Today Log time):
+  Activity-rate entry 2 h × $300 = $600 lands in the ledger (M-0147 billed
+  $6,600 → $7,200; Today shows 2 h · $600), Matter-rate entry 1 h × $300
+  = $300 (Today 3 h · $900), fixed-fee entry $0 with M-0151 billed
+  unchanged at $3,500. Today shows today's logged time (hours + amount).
+  390px sweep covers the wizard (steps 1–2, zero overflow, cancel clean).
 - Clio naming: Today (not Dashboard), Manage (not Settings), nav in Clio
   order with only built items clickable; no Grow/Work/Online payments UI.
+  Create menu in Clio order with only "New time entry" built.
 - DOM smoke (headless Chromium): Today renders with greeting + tabs, Matters
   list + detail, Contacts, Manage, search — zero console errors.
 - 390px sweep: Today + Matters, zero horizontal overflow, no clipped labels.
 
 ## UAT checklist (skeleton — parent runs the live browser tap-through + phone test)
 
+- [ ] Time entry wizard: Create menu (+) → "New time entry" (first item)
+      opens the 4-step wizard; Matter → Activity → Time → Review; live
+      amount updates as duration/rate change; review shows duration, rate,
+      amount, billing; confirm lands the entry in the ledger (matter
+      billed rises, Today logged time rises).
+- [ ] Time entry wizard: Today "Log time" button opens the same wizard;
+      Matter-rate option prices at the matter's hourlyRate; Custom rate
+      requires > $0; fixed-fee matter time records $0 Non-billable.
+- [ ] Time entry wizard at 390px: no overflow, no clipped labels, timer
+      start/stop fills the duration.
 - [ ] Live site loads; demo banner on every screen.
 - [ ] Today: greeting shows the current user's name; Priorities / Your tasks /
       Notifications tabs switch; Today's agenda shows today's events + tasks.
@@ -164,7 +221,11 @@ session; nothing was created, saved, sent, invited or paid there.
 
 - **Clio trial flows — user to sign into Clio and confirm no flow is
   missing; add any missing flow.** (Recorded as an open item, not a defect.)
-- Agent 2 builds: Calendar, Inbox, Documents, All tasks, Time & expenses,
-  Invoices (bill generation), Accounts (incl. Trust ledger), Docketing,
-  Client updates, Reports, Users/roles enforcement in flows, Create (+)
-  menu, Start timer.
+- Agent 2 builds: Calendar, Inbox, Documents, All tasks, Time & expenses
+  (incl. the ledger + matter filter + the third wizard entry point via
+  `window.openTimeWizard` + entry edit/delete with the owner-or-lawyer
+  gate), Invoices (bill generation), Accounts (incl. Trust ledger),
+  Docketing, Client updates, Reports, Users/roles enforcement in flows,
+  Create (+) menu remaining items (New event, New task, New matter,
+  New expense, New contact, Record payment, New invoice, New document,
+  New note, New bill — in that Clio order), Start timer.

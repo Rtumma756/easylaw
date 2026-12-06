@@ -258,5 +258,72 @@ check("unbuilt nav items exist for Agent 2 (Calendar, Inbox, Documents)",
   check("QUALITY-BAR carries the Clio open item", qb.includes("Clio trial flows"));
 }
 
+// ---- 12. Rate options (EasyLaw engine change) ----
+check("seed matters carry hourlyRate (M-0147 350, M-0155 300, fixed/contingency null)",
+  seed.matters.find((m) => m.id === "m-0147").hourlyRate === 350
+  && seed.matters.find((m) => m.id === "m-0155").hourlyRate === 300
+  && seed.matters.find((m) => m.id === "m-0151").hourlyRate === null
+  && seed.matters.find((m) => m.id === "m-0160").hourlyRate === null);
+check("seed entries carry no stored rate (activity-rate fallback governs)",
+  seed.timeEntries.every((e) => e.rate === undefined && e.rateSource === undefined));
+check("entryDollars prefers an explicit stored rate",
+  entryDollars({ status: "Billable", category: "Research", hours: 2, rate: 350, rateSource: "Matter" }) === 700);
+check("entryDollars falls back to the activity rate table without a stored rate",
+  entryDollars({ status: "Billable", category: "Research", hours: 2 }) === 600);
+check("entryDollars ignores a stored rate on Non-billable entries",
+  entryDollars({ status: "Non-billable", category: "Research", hours: 2, rate: 350 }) === 0);
+{
+  const m147 = seed.matters.find((m) => m.id === "m-0147");
+  const today = iso(new Date());
+  const base = { matter: m147, category: "Research", item: "Test research", date: today, durationMin: 120, owner: "u-tremblay", today };
+  const act = buildTimeEntry({ ...base });
+  check("rate option Activity (default): rate 300, source Activity", act.ok && act.entry.rate === 300 && act.entry.rateSource === "Activity", JSON.stringify(act.entry || act));
+  const mat = buildTimeEntry({ ...base, rateOption: "matter" });
+  check("rate option Matter: rate 350 (matter hourlyRate), source Matter", mat.ok && mat.entry.rate === 350 && mat.entry.rateSource === "Matter");
+  check("rate option Matter: amount is hours x matter rate", mat.ok && entryDollars(mat.entry) === 700);
+  const cus = buildTimeEntry({ ...base, rateOption: "custom", customRate: 275 });
+  check("rate option Custom: rate 275, source Custom, amount 550", cus.ok && cus.entry.rate === 275 && cus.entry.rateSource === "Custom" && entryDollars(cus.entry) === 550);
+  check("rate option Custom 0 rejected", buildTimeEntry({ ...base, rateOption: "custom", customRate: 0 }).error === "twErrRate");
+  check("rate option Custom negative rejected", buildTimeEntry({ ...base, rateOption: "custom", customRate: -50 }).error === "twErrRate");
+  const m151 = seed.matters.find((m) => m.id === "m-0151");
+  check("rate option Matter on a fixed-fee matter rejected (no matter rate)",
+    buildTimeEntry({ matter: m151, category: "Research", item: "x", date: today, durationMin: 60, owner: "u-patel", today, rateOption: "matter" }).error === "twErrNoMatterRate");
+  const ff = buildTimeEntry({ matter: m151, category: "Research", item: "Title review", date: today, durationMin: 120, owner: "u-patel", today, rateOption: "custom", customRate: 400 });
+  check("fixed-fee matter: new time is Non-billable by arrangement, $0, regardless of rate choice",
+    ff.ok && ff.entry.status === "Non-billable" && ff.entry.byArrangement === "Fixed fee" && entryDollars(ff.entry) === 0);
+  const m160 = seed.matters.find((m) => m.id === "m-0160");
+  const cc = buildTimeEntry({ matter: m160, category: "Drafting", item: "x", date: today, durationMin: 60, owner: "u-nair", today });
+  check("contingency matter: new time Non-billable by arrangement, $0",
+    cc.ok && cc.entry.status === "Non-billable" && cc.entry.byArrangement === "Contingency" && entryDollars(cc.entry) === 0);
+  const bill = buildTimeEntry({ ...base, status: "Billable" });
+  check("Billable entry lands in the Invoiced bucket", bill.ok && bill.entry.billing === "Invoiced");
+  const unb = buildTimeEntry({ ...base, status: "Unbilled" });
+  check("Unbilled entry lands in the Unbilled bucket", unb.ok && unb.entry.billing === "Unbilled");
+}
+check("seed reconciliation unchanged after the engine change (firm billed still 14,500)",
+  firmTotals(seed).billed === 14500 && firmTotals(seed).unbilled === 3600 && firmTotals(seed).trust.balance === 7000);
+
+// ---- 13. Wizard entry points (shell) ----
+check("Create menu is in Clio order with New time entry first",
+  appJs.indexOf('"newTimeEntry"') < appJs.indexOf('"newEvent"')
+  && appJs.indexOf('"newEvent"') < appJs.indexOf('"newTask"')
+  && appJs.indexOf('"newTask"') < appJs.indexOf('"newMatter"')
+  && appJs.indexOf('"newNote"') < appJs.indexOf('"newBill"'));
+check("Create menu: only New time entry is built (no placeholders)", (() => {
+  const start = appJs.indexOf("const CREATE_ITEMS");
+  const block = appJs.slice(start, appJs.indexOf("];", start));
+  return (block.match(/built: true/g) || []).length === 1 && block.includes('"newTimeEntry"');
+})());
+check("Today has a prominent Log time action opening the same wizard",
+  appJs.includes('class="primary-btn" data-action="open-time-wizard"'));
+check("wizard is openable from Time & expenses with no changes (window.openTimeWizard)",
+  appJs.includes("window.openTimeWizard = openTimeWizard"));
+check("wizard confirm stores rate + rateSource and lands the entry in the ledger",
+  appJs.includes("state.timeEntries.push({ ...res.entry, matterId: c.matter.id })"));
+check("clerk can log time: no role gate on the wizard",
+  appJs.includes("The clerk CAN log time") && !/canDo\([^)]*logTime/.test(appJs));
+check("wizard i18n keys present EN+FR",
+  ["newTimeEntry", "logTime", "todaysLoggedTime", "stepMatter", "stepActivity", "stepTime", "stepReview", "activityRate", "matterRate", "customRate", "startTimer", "stopTimer", "nonBillableByArrangement"].every((k) => k in STRINGS.en && k in STRINGS.fr));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

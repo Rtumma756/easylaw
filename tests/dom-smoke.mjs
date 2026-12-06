@@ -118,6 +118,91 @@ await page.selectOption("#profile-select", "u-patel");
 await page.waitForTimeout(400);
 check("profile switch changes the greeting name", (await page.locator("#view-today h1").innerText()).includes("J. Patel"));
 
+// ---- Time entry wizard, end to end, via both scaffold entry points ----
+// Entry point 1: the + Create menu (New time entry, first item).
+await page.goto(base + "/#/today", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+check("Today shows 0 h logged before any entry", (await page.locator("#view-today").innerText()).includes("0 h · $0"));
+await page.click("#create-btn");
+await page.waitForTimeout(300);
+check("Create menu opens with New time entry first", (await page.locator(".create-dropdown button").first().innerText()) === "New time entry");
+await page.click('[data-create="newTimeEntry"]');
+await page.waitForTimeout(400);
+check("wizard opens at step 1 (Matter)", await page.locator("#wiz-matter").count() === 1);
+await page.selectOption("#wiz-matter", "m-0147");
+await page.waitForTimeout(300);
+check("wizard step 1 shows the matter rate $350/h", (await page.locator(".wizard-body").innerText()).includes("$350/h"));
+await page.click("#wiz-next");
+await page.waitForTimeout(300);
+check("wizard step 2 (Activity) renders", await page.locator("#wiz-category").count() === 1);
+await page.selectOption("#wiz-category", "Research");
+await page.fill("#wiz-item", "Smoke test research");
+await page.click("#wiz-next");
+await page.waitForTimeout(300);
+check("wizard step 3 (Time) renders", await page.locator("#wiz-date").count() === 1);
+await page.fill("#wiz-hours", "2");
+await page.waitForTimeout(200);
+check("live amount shows 2 h x $300 = $600", (await page.locator("#wiz-amount").innerText()).includes("$600"));
+await page.click("#wiz-next");
+await page.waitForTimeout(300);
+const review = await page.locator(".wizard-body").innerText();
+check("review shows duration, rate, amount and billing", review.includes("2 h") && review.includes("$300/h") && review.includes("$600") && review.includes("Invoiced"));
+await page.click("#wiz-confirm");
+await page.waitForTimeout(500);
+check("entry saved flash shows", (await page.locator(".flash").innerText()).includes("Time entry saved"));
+check("Today now shows 2 h logged today", (await page.locator("#view-today").innerText()).includes("2 h · $600"));
+// The entry landed in the shared ledger: M-0147 billed 6,600 -> 7,200.
+await page.click('a[href="#/matter/m-0147"]');
+await page.waitForTimeout(400);
+check("M-0147 billed is now $7,200 in the ledger", (await page.locator("#view-matter-detail").innerText()).includes("$7,200"));
+
+// Entry point 2: the Today "Log time" action, Matter rate option.
+await page.goto(base + "/#/today", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+await page.click('.view-head [data-action="open-time-wizard"]');
+await page.waitForTimeout(400);
+await page.selectOption("#wiz-matter", "m-0155");
+await page.click("#wiz-next");
+await page.waitForTimeout(300);
+await page.selectOption("#wiz-category", "Drafting");
+await page.fill("#wiz-item", "Smoke test drafting");
+await page.check('input[name="wiz-rate"][value="matter"]');
+await page.waitForTimeout(200);
+await page.click("#wiz-next");
+await page.waitForTimeout(300);
+await page.fill("#wiz-hours", "1");
+await page.waitForTimeout(200);
+check("Matter rate live amount: 1 h x $300 = $300", (await page.locator("#wiz-amount").innerText()).includes("$300"));
+await page.click("#wiz-next");
+await page.waitForTimeout(300);
+check("review shows Matter rate source", (await page.locator(".wizard-body").innerText()).includes("Matter"));
+await page.click("#wiz-confirm");
+await page.waitForTimeout(500);
+check("Today now shows 3 h logged today", (await page.locator("#view-today").innerText()).includes("3 h · $900"));
+
+// Fixed-fee path: time on M-0151 is Non-billable by arrangement, $0.
+await page.click('.view-head [data-action="open-time-wizard"]');
+await page.waitForTimeout(400);
+await page.selectOption("#wiz-matter", "m-0151");
+await page.waitForTimeout(300);
+check("fixed-fee matter shows the $0 by-arrangement note", (await page.locator(".wizard-body").innerText()).includes("Non-billable by arrangement"));
+await page.click("#wiz-next");
+await page.waitForTimeout(300);
+check("fixed-fee matter forces Non-billable", await page.locator('input[name="wiz-status"][value="Billable"]').isDisabled());
+await page.fill("#wiz-item", "Smoke test fixed-fee time");
+await page.click("#wiz-next");
+await page.waitForTimeout(300);
+await page.fill("#wiz-hours", "1");
+await page.waitForTimeout(200);
+check("fixed-fee live amount is $0", (await page.locator("#wiz-amount").innerText()).includes("$0"));
+await page.click("#wiz-next");
+await page.waitForTimeout(300);
+await page.click("#wiz-confirm");
+await page.waitForTimeout(500);
+await page.click('a[href="#/matter/m-0151"]');
+await page.waitForTimeout(400);
+check("M-0151 billed stays $3,500 after fixed-fee time", (await page.locator("#view-matter-detail").innerText()).includes("$3,500"));
+
 check("zero console errors", errors.length === 0, errors.join(" | ").slice(0, 500));
 
 await browser.close();

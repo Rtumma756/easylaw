@@ -122,6 +122,40 @@ are deliberate and noted below.
   are testable (deliberate difference, marked DEMO).
 - App integrations, Referral rewards, Tour — not applicable browser-only.
 
+## Time entry — the core flow (user direction, Dec 5, 2026)
+
+Docket time entry is the core of EasyLaw, not a side module. It is first-class
+and prominent:
+- THREE entry points, all opening the same wizard: (1) the + Create menu
+  ("New time entry", first item); (2) the Today dashboard (a "Log time"
+  action); (3) the Time & expenses module. Reachable in one tap from the
+  main screen.
+- The flow: Clio's field set (Date, Duration, Matter, Description, Activity
+  category, Rate, Billable/Non-billable, Add timer) in the matter-wise wizard
+  shape (Matter → Activity → Time → Review) with the amount shown live
+  (hours × rate) and the review showing duration, rate, amount and billing
+  before confirming. A matter must exist before a rate/entry can complete
+  (same as Clio). Entries land as first-class records in the shared ledger
+  in the right billing bucket (Billable → Invoiced, Non-billable tracked
+  separately); the Time ledger gets a matter filter; fixed-fee / contingency
+  matters record new time as Non-billable by arrangement ($0), never silently
+  billed.
+- Rates: activity rates govern by default (same rates as DocketCA: Research
+  $300, Court prep $400, Client comm $250, Drafting $400, Admin $200), with
+  per-entry rate options (Activity rate / Matter rate / Custom rate) — same
+  shape as DocketCA, so the two apps agree. Default is Activity rate. Matter
+  rate uses the matter's hourlyRate (M-0147 $350/h, M-0155 $300/h; n/a for
+  Fixed fee / Contingency). Custom rate is a user-entered $/h (> 0). The
+  chosen rate and its source are stored on the entry; the amount is
+  hours × chosen rate, shown live.
+- Permissions: same model as DocketCA — the clerk CAN log time; edit/delete
+  is owner-or-lawyer with the "Needs a lawyer" block + audit entry.
+- Today's logged time (hours + amount) is visible on the Today dashboard.
+- Testing: regression + DOM smoke for the three entry points, the full wizard
+  (including the rate options and the fixed-fee $0 path), the matter filter,
+  and the clerk edit/delete block; suites green local + live; QUALITY-BAR
+  updated (time entry as the core flow).
+
 ## Standing rules (no exceptions)
 
 - **ALWAYS FREE** — $0, no keys, no server, browser localStorage only. No Supabase,
@@ -245,6 +279,10 @@ All money figures derive from `timeEntries` + `expenses` + `invoices` +
   invoice totals, Collected = sum of Paid, Outstanding = sum of Sent.
 - Per matter: Billed = sum of Billable time dollars (hourly) + fixedFeeInvoiced
   (fixed-fee matters only; their time is Non-billable by arrangement, $0).
+- Entry amounts: an entry's dollars = hours × its stored rate; the stored rate
+  is the chosen rate (Activity | Matter | Custom), recorded as rateSource on the
+  entry; entries without a stored rate fall back to the activity rate table.
+  The default for new entries is the Activity rate.
 - Trust received − Trust used = Trust balance, per matter and firm-wide.
 - **TRUST IS NEVER REVENUE AND NEVER BUDGET** — hard rule in code, UI copy,
   and tests. Trust never appears in a billed/collected/budget figure.
@@ -273,7 +311,8 @@ All money figures derive from `timeEntries` + `expenses` + `invoices` +
    highlighting.
 6. **Time & expenses** — pick matter → activity → time
    (date, start/end, duration auto-computed, or duration in h + m) → amount live
-   at the activity rate → real ledger entry in the right billing bucket. Matter
+   at the chosen rate → real ledger entry in the right billing bucket.
+   (Core flow — see §Time entry: three entry points, all opening the same wizard.) Matter
    filter on the ledger (All + each matter). Per-matter totals on the matter
    page. Validation: end after start, duration > 0, no future dates (plain-words
    messages); overlap warns, never blocks. Fixed-fee/Contingency time is recorded
@@ -371,6 +410,8 @@ Seed detail (the suite must assert every line):
   Used $1,500 → $2,500.
 - M-0160 entries: Research 4h Unbilled $1,200; Drafting 2h Unbilled $800.
   Trust: none.
+- Hourly rates per matter (for the Matter-rate option): M-0147 $350/h; M-0155
+  $300/h; M-0151 and M-0160 n/a (Fixed fee / Contingency).
 - Invoices: INV-2026-001 M-0147 $4,600 Sent; INV-2026-002 M-0147 $2,000 Paid;
   INV-2026-003 M-0151 $3,500 Paid; INV-2026-004 M-0155 $2,400 Sent;
   INV-2026-005 M-0155 $2,000 Paid.

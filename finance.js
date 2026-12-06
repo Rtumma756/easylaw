@@ -1,7 +1,9 @@
 // EasyLaw — adapted from DocketCA's finance engine (ONE ledger is the source
-// of truth). Copied verbatim from DocketCA; EasyLaw's per-matter billed figure
-// adds fixedFeeInvoiced for fixed-fee matters (see seed.js matterFinance),
-// because their time is Non-billable by arrangement at $0.
+// of truth). Copied from DocketCA with one EasyLaw change: per-entry rate
+// options (Activity | Matter | Custom). entryDollars prefers an explicit
+// entry.rate and falls back to the activity rate table, so entries without
+// a stored rate (all seed entries) price exactly as before. buildTimeEntry
+// accepts the rate option and stores rate + rateSource on the entry.
 // Trust balance is tracked SEPARATELY and is never counted toward the fee
 // budget. All demo figures in CAD.
 export const RATES = {
@@ -10,9 +12,14 @@ export const RATES = {
 export const CATEGORIES = ["Research", "Court prep", "Client comm", "Drafting", "Admin"];
 export const SHORT_LABELS = { Research: "Research", "Court prep": "Court", "Client comm": "Client", Drafting: "Drafting", Admin: "Admin" };
 
+// An entry may carry an explicit rate + rateSource (Activity | Matter |
+// Custom) — the wizard stores both. entryDollars prefers the stored rate
+// and falls back to the activity rate table, so entries without a stored
+// rate (every seed entry) price exactly as before.
 export function entryDollars(e) {
   if (e.status === "Non-billable") return 0;
-  return (RATES[e.category] || 0) * e.hours;
+  const rate = typeof e.rate === "number" && e.rate > 0 ? e.rate : (RATES[e.category] || 0);
+  return rate * e.hours;
 }
 
 // entries: [{date, item, category, hours, status}] — status is one of
@@ -68,7 +75,7 @@ export function entryBilling(e) {
 // single $300/h rate — $300/h is the Research rate (Chen's largest
 // activity block, 12.5 h / $3,750); Court prep and Drafting are $400/h,
 // Client comm $250/h, Admin $200/h.
-export function buildTimeEntry({ matter, category, item, date, startMin, endMin, durationMin, owner, status, today }) {
+export function buildTimeEntry({ matter, category, item, date, startMin, endMin, durationMin, owner, status, today, rateOption = "activity", customRate = null }) {
   if (!matter) return { ok: false, error: "twErrMatter" };
   if (!CATEGORIES.includes(category)) return { ok: false, error: "twErrCategory" };
   if (!String(item || "").trim()) return { ok: false, error: "twErrItem" };
@@ -85,6 +92,20 @@ export function buildTimeEntry({ matter, category, item, date, startMin, endMin,
   }
   if (!(minutes > 0)) return { ok: false, error: "twErrDuration" };
   const hours = Math.round((minutes / 60) * 100) / 100;
+  // Rate option (EasyLaw): Activity (default, the activity rate table) |
+  // Matter (the matter's hourlyRate) | Custom (user-entered $/h > 0).
+  // The chosen rate and its source are stored on the entry.
+  let rate, rateSource;
+  const opt = rateOption || "activity";
+  if (opt === "matter") {
+    if (!matter.hourlyRate || !(matter.hourlyRate > 0)) return { ok: false, error: "twErrNoMatterRate" };
+    rate = matter.hourlyRate; rateSource = "Matter";
+  } else if (opt === "custom") {
+    if (!(customRate > 0)) return { ok: false, error: "twErrRate" };
+    rate = customRate; rateSource = "Custom";
+  } else {
+    rate = RATES[category] || 0; rateSource = "Activity";
+  }
   // Fixed-fee / Contingency matters never bill time: it is recorded as
   // non-billable by arrangement, amount $0 — never silently billed.
   const byArrangement = matter.feeArrangement && matter.feeArrangement !== "Hourly" ? matter.feeArrangement : null;
@@ -94,6 +115,7 @@ export function buildTimeEntry({ matter, category, item, date, startMin, endMin,
     date, item: String(item).trim(), category, hours,
     status: finalStatus, owner,
     billing: finalStatus === "Billable" ? "Invoiced" : finalStatus === "Unbilled" ? "Unbilled" : "—",
+    rate, rateSource,
   };
   if (startMin != null && endMin != null) { entry.startMin = startMin; entry.endMin = endMin; }
   if (byArrangement) entry.byArrangement = byArrangement;

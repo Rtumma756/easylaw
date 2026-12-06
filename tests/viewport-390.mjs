@@ -75,6 +75,21 @@ await page.waitForTimeout(400);
 await overflow("Manage");
 await clipped("Manage");
 
+await page.goto(base + "/#/today", { waitUntil: "networkidle" });
+await page.waitForTimeout(500);
+await page.click('.view-head [data-action="open-time-wizard"]');
+await page.waitForTimeout(400);
+await overflow("Time wizard step 1");
+await clipped("Time wizard step 1");
+await page.selectOption("#wiz-matter", "m-0147");
+await page.click("#wiz-next");
+await page.waitForTimeout(300);
+await overflow("Time wizard step 2");
+await clipped("Time wizard step 2");
+await page.click("#wiz-cancel");
+await page.waitForTimeout(300);
+check("390px wizard cancels cleanly", await page.locator("#wiz-overlay").count() === 0);
+
 check("zero console errors at 390px", errors.length === 0, errors.join(" | ").slice(0, 300));
 
 await browser.close();

@@ -10,13 +10,38 @@
 // is a placeholder.
 import { loadState, saveState } from "./store.js";
 import { matterFinance, firmTotals } from "./seed.js";
-import { fmtCAD, fmtHours, entryDollars } from "./finance.js";
+import { fmtCAD, fmtHours, entryDollars, buildTimeEntry, findOverlap, RATES, CATEGORIES } from "./finance.js";
 import { fmtDateShort, iso, plainDue } from "./rules.js";
 import { STRINGS, tr } from "./i18n.js";
 
 const state = loadState();
 let lang = "en";
 let todayTab = "priorities"; // Today tabs: priorities | tasks | notifications
+let flash = ""; // one-shot confirmation message shown after a save
+let createMenuOpen = false;
+
+// ---- Time entry wizard (the core flow) ----
+// Matter → Activity → Time → Review. State lives module-side so the modal
+// survives re-renders. Agent 2 opens the same wizard from Time & expenses
+// via window.openTimeWizard (no changes needed there).
+let wizardOpen = false;
+let wizard = null;
+let timerInterval = null;
+function newWizard() {
+  return {
+    step: 1, matterId: "", category: "Research", item: "", date: todayISO(),
+    startMin: "", endMin: "", hours: "", minutes: "",
+    rateOption: "activity", customRate: "", status: "Billable",
+    error: "", timerStart: null,
+  };
+}
+function openTimeWizard() {
+  wizard = newWizard();
+  wizardOpen = true;
+  createMenuOpen = false;
+  render();
+}
+window.openTimeWizard = openTimeWizard;
 try { lang = localStorage.getItem("easylaw-lang") === "fr" ? "fr" : "en"; } catch {}
 const t = (k) => tr(lang, k);
 const $ = (s) => document.querySelector(s);
@@ -55,6 +80,11 @@ function renderHeader() {
     <div class="brand"><span class="brand-mark">EL</span><span class="brand-name">${esc(t("appName"))}</span><span class="demo-badge">${esc(t("demoBadge"))}</span></div>
     <div class="header-search"><input id="search-box" type="search" placeholder="${esc(t("searchPlaceholder"))}" aria-label="${esc(t("searchPlaceholder"))}"></div>
     <div class="header-controls">
+      <div class="create-menu">
+        <button id="create-btn" aria-haspopup="true">+ ${esc(t("create"))}</button>
+        ${createMenuOpen ? `<div class="create-dropdown">${CREATE_ITEMS.filter((i) => i.built).map((i) =>
+          `<button data-create="${i.id}" data-action="${i.action}">${esc(t(i.key))}</button>`).join("")}</div>` : ""}
+      </div>
       <label class="profile-switch"><span>${esc(t("profile"))}</span>
         <select id="profile-select" aria-label="${esc(t("switchProfile"))}">
           ${state.users.map((u) => `<option value="${u.id}" ${u.id === state.currentUserId ? "selected" : ""}>${esc(u.name)} — ${esc(t(roleKey(u.role)))}</option>`).join("")}
@@ -88,6 +118,70 @@ function renderNav(active) {
     `<a href="${i.href}" data-nav="${i.id}" class="${active === i.id ? "active" : ""}">${esc(t(i.key))}</a>`).join("")}</nav>`;
 }
 
+// Create (+) menu in Clio's order. Only "New time entry" is built in the
+// scaffold — Agent 2 flips `built` to true as it ships each create flow.
+// (The menu never lists an unbuilt item: no placeholders.)
+const CREATE_ITEMS = [
+  { id: "newTimeEntry", key: "newTimeEntry", built: true, action: "open-time-wizard" },
+  { id: "newEvent", key: "newEvent", built: false },
+  { id: "newTask", key: "newTask", built: false },
+  { id: "newMatter", key: "newMatter", built: false },
+  { id: "newExpense", key: "newExpense", built: false },
+  { id: "newContact", key: "newContact", built: false },
+  { id: "recordPayment", key: "recordPayment", built: false },
+  { id: "newInvoice", key: "newInvoice", built: false },
+  { id: "newDocument", key: "newDocument", built: false },
+  { id: "newNote", key: "newNote", built: false },
+  { id: "newBill", key: "newBill", built: false },
+];
+
+// ---- Wizard computation (single source of truth for live amount, review
+// and confirm — all three must agree) ----
+function toMin(hhmm) {
+  const [h, m] = String(hhmm || "").split(":").map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+function wizardMinutes() {
+  if (wizard.startMin && wizard.endMin) return toMin(wizard.endMin) - toMin(wizard.startMin);
+  return (Number(wizard.hours || 0) * 60) + Number(wizard.minutes || 0);
+}
+function wizardComputed() {
+  const m = matterById(wizard.matterId);
+  if (!m) return { error: "errChooseMatter" };
+  const minutes = wizardMinutes();
+  if (!(minutes > 0)) return { error: wizard.startMin && wizard.endMin ? "errEndAfterStart" : "errDuration" };
+  const hours = Math.round((minutes / 60) * 100) / 100;
+  const byArrangement = m.feeArrangement && m.feeArrangement !== "Hourly" ? m.feeArrangement : null;
+  let rate, rateSource;
+  if (wizard.rateOption === "matter") {
+    if (!m.hourlyRate) return { error: "errNoMatterRate" };
+    rate = m.hourlyRate; rateSource = "Matter";
+  } else if (wizard.rateOption === "custom") {
+    const cr = Number(wizard.customRate);
+    if (!(cr > 0)) return { error: "errRate" };
+    rate = cr; rateSource = "Custom";
+  } else {
+    rate = RATES[wizard.category] || 0; rateSource = "Activity";
+  }
+  const status = byArrangement ? "Non-billable" : wizard.status;
+  const amount = status === "Non-billable" ? 0 : hours * rate;
+  const billing = status === "Billable" ? "Invoiced" : status === "Unbilled" ? "Unbilled" : "—";
+  return { matter: m, hours, minutes, rate, rateSource, amount, byArrangement, status, billing };
+}
+function wizardOverlap() {
+  if (!wizard.startMin || !wizard.endMin) return null;
+  return findOverlap(state.timeEntries, {
+    owner: state.currentUserId, date: wizard.date,
+    startMin: toMin(wizard.startMin), endMin: toMin(wizard.endMin),
+  });
+}
+function closeWizard() {
+  if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
+  wizardOpen = false;
+  wizard = null;
+  render();
+}
+
 function greetingKey() {
   const h = new Date().getHours();
   return h < 12 ? "greetingMorning" : h < 18 ? "greetingAfternoon" : "greetingEvening";
@@ -104,6 +198,9 @@ function renderToday() {
   const highTasks = state.tasks.filter((x) => x.status === "Open" && x.priority === "High");
   const overdueTasks = state.tasks.filter((x) => x.status === "Open" && x.dueDate < today);
   const myTasks = state.tasks.filter((x) => x.assignee === state.currentUserId);
+  const todayEntries = state.timeEntries.filter((e) => e.date === today);
+  const todayHours = todayEntries.reduce((a, e) => a + e.hours, 0);
+  const todayAmount = todayEntries.reduce((a, e) => a + entryDollars(e), 0);
   const trustRows = state.matters.map((m) => {
     const mf = matterFinance(state, m);
     return `<tr><td>${esc(m.name)}</td><td>${fmtCAD(mf.trust.received)}</td><td>${fmtCAD(mf.trust.used)}</td><td><strong>${fmtCAD(mf.trust.balance)}</strong></td></tr>`;
@@ -131,12 +228,14 @@ function renderToday() {
   }
   return `
   <section class="view" id="view-today">
-    <h1>${esc(t(greetingKey()))}, ${esc(me.name)}</h1>
+    <div class="view-head"><h1>${esc(t(greetingKey()))}, ${esc(me.name)}</h1>
+      <button class="primary-btn" data-action="open-time-wizard">${esc(t("logTime"))}</button></div>
     <div class="today-tabs" role="tablist">
       ${tabBtn("priorities", "priorities")}${tabBtn("tasks", "yourTasks")}${tabBtn("notifications", "notifications")}
     </div>
     <div class="card" id="today-tab-panel">${tabBody}</div>
     <div class="stats-grid">
+      ${statCard(t("todaysLoggedTime"), `${fmtHours(todayHours)} · ${fmtCAD(todayAmount)}`, "")}
       ${statCard(t("unbilledTime"), fmtCAD(f.unbilled), `${t("recordedHours")}: ${fmtHours(f.recordedHours)}`)}
       ${statCard(t("outstanding"), fmtCAD(f.outstanding), `${t("invoiced")} ${fmtCAD(f.invoiced)}`)}
       ${statCard(t("collected"), fmtCAD(f.collected), `${t("totalWorkValue")} ${fmtCAD(f.totalWorkValue)}`)}
@@ -307,6 +406,216 @@ function renderManage() {
   </section>`;
 }
 
+function renderWizard() {
+  const m = wizard.matterId ? matterById(wizard.matterId) : null;
+  const byArr = m && m.feeArrangement && m.feeArrangement !== "Hourly" ? m.feeArrangement : null;
+  const steps = [["stepMatter", 1], ["stepActivity", 2], ["stepTime", 3], ["stepReview", 4]];
+  const stepBar = `<ol class="wizard-steps">${steps.map(([key, n]) =>
+    `<li class="${wizard.step === n ? "active" : wizard.step > n ? "done" : ""}"><span class="step-n">${n}</span> ${esc(t(key))}</li>`).join("")}</ol>`;
+  let body = "";
+  if (wizard.step === 1) {
+    body = `
+      <label class="field">${esc(t("matter"))}
+        <select id="wiz-matter">
+          <option value="">${esc(t("errChooseMatter"))}</option>
+          ${state.matters.map((x) => `<option value="${x.id}" ${wizard.matterId === x.id ? "selected" : ""}>${esc(x.number)} — ${esc(x.name)}</option>`).join("")}
+        </select>
+      </label>
+      ${m ? `<p class="muted">${esc(t(feeKey(m.feeArrangement)))} · ${esc(t("budget"))}: ${m.budget > 0 ? fmtCAD(m.budget) : esc(t("noFeeBudget"))} · ${esc(t("matterRate"))}: ${m.hourlyRate ? fmtCAD(m.hourlyRate) + esc(t("perHour")) : "—"}</p>` : ""}
+      ${byArr ? `<p class="muted">${esc(t("nonBillableByArrangement"))}</p>` : ""}`;
+  } else if (wizard.step === 2) {
+    const actRate = RATES[wizard.category] || 0;
+    body = `
+      <label class="field">${esc(t("category"))}
+        <select id="wiz-category">${CATEGORIES.map((cat) => `<option ${wizard.category === cat ? "selected" : ""}>${esc(cat)}</option>`).join("")}</select>
+      </label>
+      <label class="field">${esc(t("description"))}
+        <input id="wiz-item" type="text" value="${esc(wizard.item)}">
+      </label>
+      <fieldset class="field"><legend>${esc(t("billing"))}</legend>
+        <label><input type="radio" name="wiz-status" value="Billable" ${wizard.status === "Billable" ? "checked" : ""} ${byArr ? "disabled" : ""}> ${esc(t("billable"))}</label>
+        <label><input type="radio" name="wiz-status" value="Non-billable" ${wizard.status === "Non-billable" ? "checked" : ""}> ${esc(t("nonBillable"))}</label>
+      </fieldset>
+      ${byArr ? `<p class="muted">${esc(t("nonBillableByArrangement"))}</p>` : ""}
+      <fieldset class="field"><legend>${esc(t("rate"))}</legend>
+        <label><input type="radio" name="wiz-rate" value="activity" ${wizard.rateOption === "activity" ? "checked" : ""}> ${esc(t("activityRate"))} — ${fmtCAD(actRate)}${esc(t("perHour"))}</label>
+        <label><input type="radio" name="wiz-rate" value="matter" ${wizard.rateOption === "matter" ? "checked" : ""} ${m && m.hourlyRate ? "" : "disabled"}> ${esc(t("matterRate"))} — ${m && m.hourlyRate ? fmtCAD(m.hourlyRate) + esc(t("perHour")) : esc(t("noMatterRate"))}</label>
+        <label><input type="radio" name="wiz-rate" value="custom" ${wizard.rateOption === "custom" ? "checked" : ""}> ${esc(t("customRate"))}
+          <input id="wiz-custom-rate" type="number" min="1" step="1" value="${esc(wizard.customRate)}" placeholder="${esc(t("customRatePlaceholder"))}" ${wizard.rateOption === "custom" ? "" : "disabled"}></label>
+      </fieldset>`;
+  } else if (wizard.step === 3) {
+    const c = wizardComputed();
+    const amountLine = c && !c.error
+      ? `${esc(t("amount"))}: ${fmtCAD(c.amount)} (${fmtHours(c.hours)} × ${fmtCAD(c.rate)}${esc(t("perHour"))} · ${esc(c.rateSource)})` : "";
+    const overlap = wizardOverlap();
+    body = `
+      <label class="field">${esc(t("date"))}
+        <input id="wiz-date" type="date" value="${esc(wizard.date)}">
+      </label>
+      <div class="two-col">
+        <label class="field">${esc(t("hours"))}
+          <input id="wiz-hours" type="number" min="0" step="0.25" value="${esc(wizard.hours)}">
+        </label>
+        <label class="field">${esc(t("minutes"))}
+          <input id="wiz-minutes" type="number" min="0" max="59" step="1" value="${esc(wizard.minutes)}">
+        </label>
+      </div>
+      <p class="muted">${esc(t("orUseStartEnd"))}</p>
+      <div class="two-col">
+        <label class="field">${esc(t("start"))}
+          <input id="wiz-start" type="time" value="${esc(wizard.startMin)}">
+        </label>
+        <label class="field">${esc(t("end"))}
+          <input id="wiz-end" type="time" value="${esc(wizard.endMin)}">
+        </label>
+      </div>
+      <p><button id="wiz-timer-btn" type="button">${wizard.timerStart ? esc(t("stopTimer")) : esc(t("startTimer"))}</button>
+      <span id="wiz-timer">${wizard.timerStart ? esc(t("timerRunning")) : ""}</span></p>
+      <p id="wiz-amount" class="amount-line">${amountLine}</p>
+      ${overlap ? `<p class="warn">${esc(t("overlapWarning"))}</p>` : ""}`;
+  } else {
+    const r = wizardComputed();
+    if (r.error) {
+      body = `<p class="wizard-error">${esc(t(r.error))}</p>`;
+    } else {
+      const overlap = wizardOverlap();
+      body = `
+      <dl class="facts">
+        <dt>${esc(t("matter"))}</dt><dd>${esc(r.matter.number)} — ${esc(r.matter.name)}</dd>
+        <dt>${esc(t("category"))}</dt><dd>${esc(wizard.category)}</dd>
+        <dt>${esc(t("description"))}</dt><dd>${esc(wizard.item)}</dd>
+        <dt>${esc(t("date"))}</dt><dd>${fmtDateShort(new Date(wizard.date + "T12:00:00"), lang)}</dd>
+        <dt>${esc(t("duration"))}</dt><dd>${fmtHours(r.hours)}</dd>
+        <dt>${esc(t("rate"))}</dt><dd>${fmtCAD(r.rate)}${esc(t("perHour"))} · ${esc(r.rateSource)}</dd>
+        <dt>${esc(t("amount"))}</dt><dd><strong>${fmtCAD(r.amount)}</strong></dd>
+        <dt>${esc(t("billing"))}</dt><dd>${esc(r.status)} · ${esc(r.billing)}</dd>
+      </dl>
+      ${r.byArrangement ? `<p class="muted">${esc(t("nonBillableByArrangement"))}</p>` : ""}
+      ${overlap ? `<p class="warn">${esc(t("overlapWarning"))}</p>` : ""}`;
+    }
+  }
+  return `<div class="modal-overlay" id="wiz-overlay"><div class="modal" role="dialog" aria-label="${esc(t("newTimeEntry"))}">
+    <div class="modal-head"><h2>${esc(t("newTimeEntry"))}</h2><button id="wiz-x" aria-label="${esc(t("close"))}">×</button></div>
+    ${stepBar}
+    <div class="wizard-body">${body}</div>
+    ${wizard.error ? `<p class="wizard-error">${esc(t(wizard.error))}</p>` : ""}
+    <div class="modal-foot">
+      ${wizard.step > 1 ? `<button id="wiz-back" type="button">${esc(t("back"))}</button>` : ""}
+      <button id="wiz-cancel" type="button">${esc(t("cancel"))}</button>
+      ${wizard.step < 4
+        ? `<button id="wiz-next" type="button" class="primary-btn">${esc(t("next"))}</button>`
+        : `<button id="wiz-confirm" type="button" class="primary-btn">${esc(t("confirm"))}</button>`}
+    </div>
+  </div></div>`;
+}
+
+function wireWizard() {
+  const q = (s) => document.querySelector(s);
+  ["#wiz-cancel", "#wiz-x"].forEach((s) => { const el = q(s); if (el) el.addEventListener("click", closeWizard); });
+  const back = q("#wiz-back");
+  if (back) back.addEventListener("click", () => { wizard.step--; wizard.error = ""; render(); });
+  const next = q("#wiz-next");
+  if (next) next.addEventListener("click", () => {
+    if (wizard.step === 1) {
+      if (!wizard.matterId) { wizard.error = "errChooseMatter"; render(); return; }
+      wizard.error = ""; wizard.step = 2;
+    } else if (wizard.step === 2) {
+      if (!String(wizard.item || "").trim()) { wizard.error = "errDescription"; render(); return; }
+      if (wizard.rateOption === "custom" && !(Number(wizard.customRate) > 0)) { wizard.error = "errRate"; render(); return; }
+      if (wizard.rateOption === "matter" && !(matterById(wizard.matterId) || {}).hourlyRate) { wizard.error = "errNoMatterRate"; render(); return; }
+      wizard.error = ""; wizard.step = 3;
+    } else if (wizard.step === 3) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(wizard.date || "")) { wizard.error = "errDate"; render(); return; }
+      if (wizard.date > todayISO()) { wizard.error = "errFutureDate"; render(); return; }
+      if (wizard.startMin && wizard.endMin && toMin(wizard.endMin) <= toMin(wizard.startMin)) { wizard.error = "errEndAfterStart"; render(); return; }
+      if (!(wizardMinutes() > 0)) { wizard.error = "errDuration"; render(); return; }
+      wizard.error = ""; wizard.step = 4;
+    }
+    render();
+  });
+  const confirm = q("#wiz-confirm");
+  if (confirm) confirm.addEventListener("click", () => {
+    const c = wizardComputed();
+    if (c.error) { wizard.error = c.error; render(); return; }
+    const useRange = !!(wizard.startMin && wizard.endMin);
+    const res = buildTimeEntry({
+      matter: c.matter, category: wizard.category, item: wizard.item, date: wizard.date,
+      startMin: useRange ? toMin(wizard.startMin) : null,
+      endMin: useRange ? toMin(wizard.endMin) : null,
+      durationMin: useRange ? null : wizardMinutes(),
+      owner: state.currentUserId, status: wizard.status, today: todayISO(),
+      rateOption: wizard.rateOption, customRate: Number(wizard.customRate) || null,
+    });
+    if (!res.ok) {
+      wizard.error = { twErrMatter: "errChooseMatter", twErrCategory: "errChooseCategory", twErrItem: "errDescription", twErrDate: "errDate", twErrFutureDate: "errFutureDate", twErrEndAfterStart: "errEndAfterStart", twErrDuration: "errDuration", twErrNoMatterRate: "errNoMatterRate", twErrRate: "errRate" }[res.error] || "errDuration";
+      render(); return;
+    }
+    // The entry lands as a first-class record in the shared ledger, in the
+    // right billing bucket (Billable → Invoiced). Edit/delete stays
+    // owner-or-lawyer (canEditEntry + the Needs-a-lawyer block) and is
+    // enforced by Agent 2's Time & expenses module, which owns entry
+    // edit/delete. The clerk CAN log time — no gate on this wizard.
+    state.timeEntries.push({ ...res.entry, matterId: c.matter.id });
+    saveState(state);
+    if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
+    wizardOpen = false; wizard = null;
+    flash = tr(lang, "timeEntrySaved");
+    render();
+    setTimeout(() => { flash = ""; render(); }, 3000);
+  });
+  const ms = q("#wiz-matter");
+  if (ms) ms.addEventListener("change", () => {
+    wizard.matterId = ms.value;
+    const m = matterById(wizard.matterId);
+    if (m && m.feeArrangement && m.feeArrangement !== "Hourly") wizard.status = "Non-billable";
+    wizard.error = "";
+    render();
+  });
+  const cat = q("#wiz-category");
+  if (cat) cat.addEventListener("change", () => { wizard.category = cat.value; render(); });
+  const item = q("#wiz-item");
+  if (item) item.addEventListener("input", () => { wizard.item = item.value; });
+  document.querySelectorAll('input[name="wiz-status"]').forEach((r) => r.addEventListener("change", () => { wizard.status = r.value; }));
+  document.querySelectorAll('input[name="wiz-rate"]').forEach((r) => r.addEventListener("change", () => { wizard.rateOption = r.value; render(); }));
+  const cr = q("#wiz-custom-rate");
+  if (cr) cr.addEventListener("input", () => { wizard.customRate = cr.value; });
+  const updateAmount = () => {
+    const el = q("#wiz-amount");
+    if (!el) return;
+    const c = wizardComputed();
+    el.textContent = c.error ? "" : `${tr(lang, "amount")}: ${fmtCAD(c.amount)} (${fmtHours(c.hours)} × ${fmtCAD(c.rate)}${tr(lang, "perHour")} · ${c.rateSource})`;
+  };
+  const dt = q("#wiz-date");
+  if (dt) dt.addEventListener("change", () => { wizard.date = dt.value; });
+  const wh = q("#wiz-hours");
+  if (wh) wh.addEventListener("input", () => { wizard.hours = wh.value; updateAmount(); });
+  const wm = q("#wiz-minutes");
+  if (wm) wm.addEventListener("input", () => { wizard.minutes = wm.value; updateAmount(); });
+  const ws = q("#wiz-start");
+  if (ws) ws.addEventListener("change", () => { wizard.startMin = ws.value; updateAmount(); });
+  const we = q("#wiz-end");
+  if (we) we.addEventListener("change", () => { wizard.endMin = we.value; updateAmount(); });
+  const tb = q("#wiz-timer-btn");
+  if (tb) tb.addEventListener("click", () => {
+    if (wizard.timerStart) {
+      const mins = Math.max(1, Math.round((Date.now() - wizard.timerStart) / 60000));
+      wizard.minutes = String(mins); wizard.hours = "0"; wizard.startMin = ""; wizard.endMin = "";
+      wizard.timerStart = null;
+      if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
+      render();
+    } else {
+      wizard.timerStart = Date.now();
+      render();
+      timerInterval = setInterval(() => {
+        const el = document.getElementById("wiz-timer");
+        if (!el || !wizard || !wizard.timerStart) { clearInterval(timerInterval); timerInterval = null; return; }
+        const s = Math.floor((Date.now() - wizard.timerStart) / 1000);
+        el.textContent = `${tr(lang, "timerRunning")} ${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+      }, 1000);
+    }
+  });
+}
+
 function doSearch(q) {
   const query = q.trim().toLowerCase();
   if (query.length < 2) return null;
@@ -351,7 +660,9 @@ function render() {
   else if (r.view === "contacts") body = renderContacts();
   else if (r.view === "manage") body = renderManage();
   else if (r.view === "search") body = renderSearch(r.q);
-  $("#app").innerHTML = renderHeader() + renderNav(active) + `<main>${body}</main>`;
+  $("#app").innerHTML = renderHeader() + renderNav(active) + `<main>${body}</main>`
+    + (wizardOpen ? renderWizard() : "")
+    + (flash ? `<div class="flash" role="status">${esc(flash)}</div>` : "");
   document.documentElement.lang = lang;
   const box = $("#search-box");
   if (r.view === "search") box.value = r.q;
@@ -368,6 +679,11 @@ function render() {
   $("#lang-fr").addEventListener("click", () => setLang("fr"));
   const sle = $("#set-lang-en"); if (sle) sle.addEventListener("click", () => setLang("en"));
   const slf = $("#set-lang-fr"); if (slf) slf.addEventListener("click", () => setLang("fr"));
+  const cb = $("#create-btn");
+  if (cb) cb.addEventListener("click", () => { createMenuOpen = !createMenuOpen; render(); });
+  document.querySelectorAll('[data-action="open-time-wizard"]').forEach((b) =>
+    b.addEventListener("click", () => openTimeWizard()));
+  if (wizardOpen) wireWizard();
 }
 
 window.addEventListener("hashchange", render);

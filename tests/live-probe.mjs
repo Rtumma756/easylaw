@@ -1,6 +1,6 @@
 // EasyLaw live probe — checks the deployed site answers and serves the app.
 // Run: node tests/live-probe.mjs [url]
-const BASE = process.argv[2] || "https://easylaw.vercel.app";
+const BASE = process.argv[2] || "https://easylaw-rtumma756.vercel.app"; // bare easylaw.vercel.app is taken by another project
 let pass = 0, fail = 0;
 function check(name, cond, extra = "") {
   if (cond) { pass++; console.log(`  PASS ${name}`); }
@@ -12,9 +12,11 @@ async function get(path) {
 }
 const home = await get("/");
 check("home returns 200", home.status === 200, `got ${home.status}`);
-for (const needle of ["EasyLaw", "Demo prototype", "easylaw-v1", "view-today", "module-nav", "search-box"]) {
-  check(`home contains "${needle}"`, home.text.includes(needle));
-}
+// index.html is a thin shell — the app renders client-side, so view markers
+// live in the served JS, not in the static HTML.
+check('home contains "EasyLaw"', home.text.includes("EasyLaw"));
+check('home loads app.js', home.text.includes('src="app.js"'));
+check('home loads styles.css', home.text.includes('href="styles.css"'));
 for (const f of ["/rules.js", "/finance.js", "/permissions.js", "/seed.js", "/store.js", "/i18n.js", "/app.js", "/styles.css"]) {
   const r = await get(f);
   check(`${f} returns 200 (${r.text.length} bytes)`, r.status === 200 && r.text.length > 500, `got ${r.status}`);
@@ -22,17 +24,31 @@ for (const f of ["/rules.js", "/finance.js", "/permissions.js", "/seed.js", "/st
 const seed = (await get("/seed.js")).text;
 check("seed.js served contains the storage key marker", seed.includes("easylaw-v1") || (await get("/store.js")).text.includes("easylaw-v1"));
 check("seed.js served contains Singh v. Maple Developments", seed.includes("Singh v. Maple Developments"));
-check("seed.js served contains the reconciled firm billed figure", seed.includes("14500") || seed.includes("14,500"));
+check("seed.js served contains the shared finance helpers (reconciliation lives there)",
+  seed.includes("matterFinance") && seed.includes("firmTotals"));
+check("seed.js served contains the spec's seed budgets (20,000 / 3,500)",
+  seed.includes("20000") && seed.includes("3500"));
+const store = (await get("/store.js")).text;
+check("store.js served contains the easylaw-v1 key", store.includes("easylaw-v1"));
+const i18nPre = (await get("/i18n.js")).text;
+check("i18n.js served contains the demo banner copy", i18nPre.includes("Demo prototype"));
 const appJs = (await get("/app.js")).text;
 check("app.js served contains Today greeting", appJs.includes("greetingMorning") && appJs.includes("greetingEvening"));
 check("app.js served contains Today tabs", appJs.includes("priorities") && appJs.includes("yourTasks") && appJs.includes("notifications"));
 check("app.js served contains the DocketCA link", appJs.includes("https://docketca.vercel.app"));
 check("app.js served contains the Legal Help link", appJs.includes("https://legal-help-app.vercel.app"));
-check("app.js served contains Clio-order nav", appJs.includes('"today"') && appJs.includes('"manage"'));
+check("app.js served contains the Today view + nav + search markers",
+  appJs.includes("view-today") && appJs.includes("module-nav") && appJs.includes("search-box"));
 const rules = (await get("/rules.js")).text;
 check("rules.js served contains Rule 3.01", rules.includes("3.01"));
+check("app.js served contains the time wizard", appJs.includes("openTimeWizard") && appJs.includes("wizardComputed"));
+check("app.js served contains the Create menu", appJs.includes("CREATE_ITEMS") && appJs.includes("newTimeEntry"));
+check("app.js served contains the Log time action", appJs.includes("logTime") && appJs.includes("todaysLoggedTime"));
+check("seed.js served contains matter hourlyRate values", seed.includes("hourlyRate") && seed.includes("350"));
+check("finance.js served contains the rate-option engine", (await get("/finance.js")).text.includes("rateSource"));
+check("app.js served contains Clio-order nav", appJs.includes('"today"') && appJs.includes('"manage"'));
 const i18n = (await get("/i18n.js")).text;
-check("i18n.js served contains FR strings", i18n.includes("Aujourd'hui") && i18n.includes("Tableau"));
+check("i18n.js served contains FR strings", i18n.includes("Aujourd'hui") && i18n.includes("Bonjour") && i18n.includes("Priorités"));
 // Connected apps must be live.
 for (const url of ["https://docketca.vercel.app", "https://legal-help-app.vercel.app"]) {
   try {
