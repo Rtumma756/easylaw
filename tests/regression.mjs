@@ -10,11 +10,11 @@ import { STRINGS } from "../i18n.js";
 import { buildSeed, matterFinance, firmTotals, SEED_VERSION } from "../seed.js";
 import {
   summarizeFinance, summarizeFinanceFull, summarizeBI, avgWeeklyFees, forecastRunway,
-  retainerSummary, RATES, entryDollars, entryBilling, buildTimeEntry,
+  retainerSummary, RATES, entryDollars, entryBilling, entryStatusKey, buildTimeEntry,
   findOverlap, fmtCAD, fmtHours,
 } from "../finance.js";
 import { canDo, LAWYER_ONLY_ACTIONS, roleLabelKey, canEditEntry } from "../permissions.js";
-import { billableActivities, billTotalForLines, trustAlert, conflictSearch, allTransactions, REPORT_TYPES, openFlow, confirmFlow, handleInline } from "../fin.js";
+import { billableActivities, billTotalForLines, trustAlert, conflictSearch, allTransactions, REPORT_TYPES, openFlow, confirmFlow, handleInline, renderTime, renderAccounts, mod } from "../fin.js";
 import { reportData, reportState, setReportSlice } from "../reports.js";
 import { stepArtHtml } from "../stepart.js";
 import { cascadeRows } from "../rules.js";
@@ -592,7 +592,7 @@ check("fin.js stays under the 90KB single-file upload cap (Reports split out in 
   // 1. Modal footer always visible; textarea is a full-width block field.
   const css = fs.readFileSync(new URL("../styles.css", import.meta.url), "utf-8");
   check("fix: modal is a flex column capped to the viewport with a scrolling body (footer always visible)",
-    css.includes("max-height: calc(100vh - 4rem)") && css.includes("overflow-y: auto; min-height: 0;"));
+    css.includes("max-height: calc(100vh - 4rem)") && css.includes("overflow-y: auto; overflow-x: hidden; min-height: 0;"));
   check("fix: textareas are full-width block fields like inputs (matter description no longer inline)",
     css.includes(".field > textarea") && css.includes(".field textarea { resize: vertical; }"));
   // 5. Contact emails wrap instead of clipping.
@@ -607,6 +607,104 @@ check("fin.js stays under the 90KB single-file upload cap (Reports split out in 
   // 3 (labels). Reports shows the reconciliation line.
   check("fix: Reports shows the Billed + Unbilled = total work value line",
     fs.readFileSync(new URL("../reports.js", import.meta.url), "utf-8").includes('} = ${C.esc(C.t("totalWorkValue"))}'));
+}
+
+// ---- 17. Fix round 2 (Dec 5, 2026 UAT): dialog horizontal overflow,
+// entry status after billing, trust forecast drift, $0 trust rows ----
+{
+  const today = iso(new Date());
+  const m147 = seed.matters.find((m) => m.id === "m-0147");
+  const mockC = (s) => ({
+    state: s, save() {}, setFlash() {}, render() {},
+    t: (k) => STRINGS.en[k] ?? k, esc: (v) => String(v ?? ""), lang: "en", todayISO: () => today,
+    matterById: (id) => s.matters.find((m) => m.id === id),
+    contactById: (id) => s.contacts.find((c) => c.id === id),
+    userById: (id) => s.users.find((u) => u.id === id),
+    me: () => s.users[0],
+    statCard: (label, value, sub) => `<div class="stat"><span>${label}</span><strong>${value}</strong><span>${sub}</span></div>`,
+  });
+  // 2. One display vocabulary for entry status: billing state, not the
+  // status field. Log -> Unbilled; generate -> Invoiced; collected -> Paid.
+  check("fix2: entryStatusKey maps Billable/Unbilled -> unbilled, Billable/Invoiced -> invoiced, Billable/Paid -> paid",
+    entryStatusKey({ status: "Billable", billing: "Unbilled" }) === "unbilled"
+    && entryStatusKey({ status: "Billable", billing: "Invoiced" }) === "invoiced"
+    && entryStatusKey({ status: "Billable", billing: "Paid" }) === "paid"
+    && entryStatusKey({ status: "Unbilled", billing: "Unbilled" }) === "unbilled"
+    && entryStatusKey({ status: "Non-billable", billing: "—" }) === "nonBillable");
+  check("fix2: entryStatusKey i18n keys exist EN+FR",
+    ["unbilled", "invoiced", "paid", "nonBillable"].every((k) => k in STRINGS.en && k in STRINGS.fr));
+  // End-to-end at the render level: log -> Unbilled in Time & expenses;
+  // generate -> Invoiced in the same view; Singh has nothing left to bill.
+  const s2 = structuredClone(seed);
+  const logged = buildTimeEntry({ matter: m147, category: "Research", item: "Fix2 $600 probe", date: today, durationMin: 120, owner: "u-tremblay", today, status: "Billable" });
+  s2.timeEntries.push({ ...logged.entry, matterId: "m-0147" });
+  mod.timeMatter = "All"; mod.timeFilter = "All";
+  const rowFor = (html, item) => {
+    const i = html.indexOf(item);
+    return i < 0 ? "" : html.slice(Math.max(0, html.lastIndexOf("<tr>", i)), html.indexOf("</tr>", i));
+  };
+  check("fix2: freshly logged entry reads Unbilled in Time & expenses",
+    rowFor(renderTime(mockC(s2)), "Fix2 $600 probe").includes("Unbilled"),
+    rowFor(renderTime(mockC(s2)), "Fix2 $600 probe"));
+  openFlow("bill", { clientId: "c-singh", theme: "Standard" });
+  confirmFlow(mockC(s2));
+  check("fix2: after generating the bill the entry reads Invoiced in Time & expenses",
+    rowFor(renderTime(mockC(s2)), "Fix2 $600 probe").includes("Invoiced"),
+    rowFor(renderTime(mockC(s2)), "Fix2 $600 probe"));
+  check("fix2: after generating the bill Singh has no billable activities left (fresh bill finds nothing)",
+    billableActivities(s2, "c-singh").length === 0);
+  // The matter Time entries table uses the same helper (same label in both views).
+  const appJs = fs.readFileSync(new URL("../app.js", import.meta.url), "utf-8");
+  check("fix2: matter Time entries table renders entryStatusKey (same label as Time & expenses)",
+    appJs.includes("entryStatusKey(e)") && appJs.includes("entryStatusKey"));
+  check("fix2: Time & expenses renders entryStatusKey (not the raw status field)",
+    fs.readFileSync(new URL("../fin.js", import.meta.url), "utf-8").includes("C.t(entryStatusKey(e))"));
+  // 3. Forecast is day-granular: same inputs at 00:30 and 23:30 on the same
+  // day give identical weeks + depletion date; the date is a local date.
+  check("fix2: forecastRunway is stable within a day (00:30 vs 23:30 give identical weeks + depletion)",
+    (() => {
+      const a = forecastRunway(1000, 1000, new Date(2026, 11, 5, 0, 30));
+      const b = forecastRunway(1000, 1000, new Date(2026, 11, 5, 23, 30));
+      return a.expected.weeks === b.expected.weeks && a.expected.depletion === b.expected.depletion
+        && a.expected.weeks === 1 && a.expected.depletion === "2026-12-12";
+    })());
+  check("fix2: forecastRunway depletion is a local date (5.0 weeks from Dec 5, 2026 -> Jan 9, 2027, not the UTC-shifted Jan 10)",
+    forecastRunway(500, 100, new Date(2026, 11, 5, 23, 30)).expected.depletion === "2027-01-09",
+    forecastRunway(500, 100, new Date(2026, 11, 5, 23, 30)).expected.depletion);
+  check("fix2: forecastRunway anchors on the local date, not the live clock",
+    fs.readFileSync(new URL("../finance.js", import.meta.url), "utf-8").includes("today.getFullYear(), today.getMonth(), today.getDate()")
+    && !fs.readFileSync(new URL("../finance.js", import.meta.url), "utf-8").includes("depletion.toISOString()"));
+  // 4. $0 trust rows are not rendered (per-matter ledger and the All aggregate).
+  const s3 = structuredClone(seed);
+  s3.trustTx.push({ id: "tt-zero", matterId: "m-0155", client: "c-rossi", date: "2026-12-01", type: "Used", amount: 0, note: "Trust transfer for fees" });
+  mod.accTab = "trust"; mod.accMatter = "m-0155";
+  const trustHtml = renderAccounts(mockC(s3));
+  check("fix2: $0 trust row is not rendered in the per-matter trust ledger (real rows still show, totals unchanged)",
+    !trustHtml.includes("Trust transfer for fees")
+    && trustHtml.includes("Retainer on account") && trustHtml.includes("Applied to fees")
+    && trustHtml.includes("$2,500"),
+    trustHtml.slice(0, 400));
+  mod.accMatter = "All";
+  const trustAllHtml = renderAccounts(mockC(s3));
+  check("fix2: $0 trust row is not rendered under All either (aggregate still $11,000 / $4,000 / $7,000)",
+    !trustAllHtml.includes("Trust transfer for fees")
+    && trustAllHtml.includes("$11,000") && trustAllHtml.includes("$4,000") && trustAllHtml.includes("$7,000"));
+  check("fix2: matter trust table also suppresses $0 rows",
+    appJs.includes("x.matterId === m.id && x.amount !== 0"));
+  mod.accTab = "accounts"; mod.accMatter = "m-0147"; mod.timeMatter = "All"; mod.timeFilter = "All";
+  // 1. Dialog horizontal overflow: the modal can never be forced wider than
+  // the viewport, the footer wraps, the body never scrolls sideways, and
+  // checkboxes are inline beside their label (not 100%-wide blocks).
+  const css = fs.readFileSync(new URL("../styles.css", import.meta.url), "utf-8");
+  check("fix2: modal has min-width 0 + viewport cap (wide content cannot force it past the viewport)",
+    css.includes("min-width: 0; max-width: min(560px, calc(100vw - 1.6rem))"));
+  check("fix2: modal footer wraps instead of pushing Next off-screen right",
+    css.includes(".modal-foot { display: flex; flex-wrap: wrap;"));
+  check("fix2: overlay and wizard body never scroll horizontally",
+    css.includes("overflow-x: hidden;") && css.includes(".wizard-body { margin: 0.6rem 0; overflow-y: auto; overflow-x: hidden;"));
+  check("fix2: checkboxes/radios are inline beside their label, not 100%-wide blocks",
+    css.includes('.field > input:not([type="checkbox"]):not([type="radio"])')
+    && css.includes('.field > input[type="checkbox"], .field > input[type="radio"] { display: inline-block; width: auto;'));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

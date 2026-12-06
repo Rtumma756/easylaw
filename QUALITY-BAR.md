@@ -159,7 +159,7 @@ session; nothing was created, saved, sent, invited or paid there.
   Time & expenses, Invoices, Accounts, Docketing, Client updates, Reports,
   Create (+) remaining ten items, Start timer, Users/roles enforcement,
   Matters/Contacts create-edit, in-module connected-app links).
-  Suites: regression 233/233, DOM smoke 121/121, viewport-390 44/44.
+  Suites: regression 250/250, DOM smoke 204/204, viewport-390 54/54, live probe (against the live deployment, incl. byte-identity of every served file).
 - **Calendar:** Month/Week/Day/List views; new event in Clio's field order
   (Title, All day, Start/End, Event type, Matter, Calendar, Location,
   Attendees, Description); calendars My, Firm, Tasks, Statute of
@@ -221,6 +221,50 @@ session; nothing was created, saved, sent, invited or paid there.
   emails wrap (`overflow-wrap: anywhere`) instead of clipping at the card
   edge. The contact form's buttons read "+ Add email / + Add phone /
   + Add address" (the "addAddresse" key leak is fixed).
+- **Modals, horizontal (fix round 2, Dec 5, 2026):** the round-1 vertical
+  fix was in, but the live browser still showed a horizontal scrollbar
+  with Next/Confirm off-screen right. Root cause, proven in headless
+  repro: the `.field > input` block/100%-width rule also caught
+  checkboxes — the "Group matters together" checkbox was a 100%-wide block
+  above its label, and its UA margins pushed the label 4px wider than the
+  dialog body. Checkboxes/radios are now inline beside their label, and
+  the dialog is hardened by construction: `min-width: 0` (defeats the
+  flex-item automatic minimum size) + `max-width: min(560px, calc(100vw -
+  1.6rem))`, a wrapping footer, and no horizontal scroll on the overlay or
+  the body. Smoke asserts Next/Confirm inside the viewport (x and y) with
+  zero horizontal overflow inside the modal at 1920×800, 1280×800,
+  1024×768 and 390×844 for New matter (all 3 steps), New bill (all 3
+  steps), New contact and the time wizard. Note: the failure did not
+  reproduce in headless Chromium at any viewport against the live files
+  (byte-identical to the commit); the live browser's window likely loaded
+  a cached pre-round-1 build (commit 8:53 p.m., UAT 8:56 p.m.) — the
+  hardening makes the geometry impossible regardless.
+- **Entry status after billing (fix round 2, Dec 5, 2026):** one display
+  vocabulary in every view — a billable entry reads its BILLING state,
+  not its status field: freshly logged work reads "Unbilled", it becomes
+  "Invoiced" when a bill is actually generated for it, collected work
+  reads "Paid". The status field alone ("Billable") never appears as a
+  displayed status — it hid billed work in both Time & expenses and the
+  matter Time entries table. `entryStatusKey` in finance.js; the same
+  label in both views, EN + FR (smoke: log $600 → Unbilled; generate
+  INV-2026-106 → Invoiced in both views; a fresh bill for Singh finds 0
+  lines, $0).
+- **Trust forecast stability (fix round 2, Dec 5, 2026):** the forecast
+  is computed from today's DATE (local midnight), not the live clock — the
+  old anchor made the depletion date jitter minute-to-minute (0.8 weeks /
+  Dec 11 at 8:57 p.m. → 0.7 weeks / Dec 10 at 9:01 p.m. with no new
+  entries). The depletion date is formatted from local parts, never
+  `toISOString` (UTC shifted the day for evening hours). The displayed
+  weeks + date are now stable within a day and change only when entries
+  change or a new day starts — asserted in the suite (00:30 vs 23:30 give
+  identical values).
+- **Trust ledger $0 rows (fix round 2, Dec 5, 2026):** zero-amount trust
+  rows are not rendered in the Trust ledger (per-matter or All) or the
+  matter trust table — a $0 "transfer" adds $0 to received, used and
+  balance, so it is noise. The seed has no $0 rows (none ever existed in
+  git); the rows in the live browser came from stored browser state. The
+  trust flows already reject amount 0 at validation (`errAmount`), so no
+  new $0 rows can be created from the UI. Totals are unaffected.
 - **DocketCA links (fix round, Dec 5, 2026):** the Why-panel link reads
   "Open DocketCA — deadline, rule and financial views" — it no longer
   promises a specific deadline, because DocketCA has no deep-link route

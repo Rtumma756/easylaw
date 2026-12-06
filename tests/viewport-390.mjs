@@ -141,6 +141,49 @@ check("390px contact flow shows 2 email + 2 phone + 2 address rows",
 await page.click("#flow-cancel");
 await page.waitForTimeout(300);
 
+// Fix round 2: New matter dialog at 390px — Next/Confirm in view at every
+// step, no horizontal overflow, and the Group checkbox inline beside its label.
+await page.goto(base + "/#/matters", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+await page.click('#view-matters [data-action="open-flow"][data-flow="matter"]');
+await page.waitForTimeout(400);
+await overflow("New matter step 1");
+await clipped("New matter step 1");
+{
+  const next1 = await page.locator("#flow-next").boundingBox();
+  check("390px New matter step 1: Next inside the viewport",
+    !!next1 && next1.x >= 0 && next1.x + next1.width <= 390 && next1.y >= 0 && next1.y + next1.height <= 844, JSON.stringify(next1));
+  const cb = await page.evaluate(() => {
+    const inp = document.querySelector('input[data-f="grouped"]');
+    if (!inp) return null;
+    return { display: getComputedStyle(inp).display, w: Math.round(inp.getBoundingClientRect().width) };
+  });
+  check("390px Group checkbox is inline beside its label (not a 100%-wide block)",
+    !!cb && (cb.display === "inline-block" || cb.display === "inline") && cb.w <= 24, JSON.stringify(cb));
+}
+await page.selectOption('select[data-f="client"]', { index: 1 });
+await page.fill('textarea[data-f="name"]', "390px matter");
+await page.click("#flow-next");
+await page.waitForTimeout(300);
+await overflow("New matter step 2");
+await clipped("New matter step 2");
+{
+  const next2 = await page.locator("#flow-next").boundingBox();
+  check("390px New matter step 2: Next inside the viewport",
+    !!next2 && next2.x >= 0 && next2.x + next2.width <= 390 && next2.y >= 0 && next2.y + next2.height <= 844, JSON.stringify(next2));
+}
+await page.click("#flow-next");
+await page.waitForTimeout(300);
+await overflow("New matter step 3");
+await clipped("New matter step 3");
+{
+  const conf = await page.locator("#flow-confirm").boundingBox();
+  check("390px New matter step 3: Confirm inside the viewport",
+    !!conf && conf.x >= 0 && conf.x + conf.width <= 390 && conf.y >= 0 && conf.y + conf.height <= 844, JSON.stringify(conf));
+}
+await page.click("#flow-cancel");
+await page.waitForTimeout(300);
+
 check("zero console errors at 390px", errors.length === 0, errors.join(" | ").slice(0, 300));
 
 await browser.close();

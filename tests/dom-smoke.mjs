@@ -170,6 +170,16 @@ check("M-0147 billed stays $6,600 and unbilled is $1,600 after logging (not yet 
   (await page.locator("#view-matter-detail").innerText()).includes("Billed $6,600") && !!unbStat && unbStat.includes("$1,600"),
   detailStats.join(" | "));
 
+// Fix round 2: a freshly logged entry reads Unbilled (not "Billable") in
+// Time & expenses — the displayed status is the billing state.
+await page.goto(base + "/#/time", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+const freshRowStatus = await page.evaluate(() => {
+  const tr = [...document.querySelectorAll("#view-time tbody tr")].find((r) => r.textContent.includes("Smoke test research"));
+  return tr ? tr.cells[4].textContent.trim() : "ROW NOT FOUND";
+});
+check("freshly logged entry reads Unbilled in Time & expenses (not Billable)", freshRowStatus === "Unbilled", freshRowStatus);
+
 // Entry point 2: the Today "Log time" action, Matter rate option.
 await page.goto(base + "/#/today", { waitUntil: "networkidle" });
 await page.waitForTimeout(400);
@@ -281,6 +291,35 @@ check("bill review shows the $1,850 total", (await page.locator("#flow-overlay")
 await page.click("#flow-confirm");
 await page.waitForTimeout(500);
 check("draft invoice INV-2026-106 created for $1,850", (await page.locator("#view-invoices").innerText()).includes("INV-2026-106"));
+
+// Fix round 2: after the bill, the same entry reads Invoiced in Time &
+// expenses AND in the matter Time entries table; a fresh bill for Singh
+// finds nothing left to bill.
+await page.goto(base + "/#/time", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+const billedRowStatus = await page.evaluate(() => {
+  const tr = [...document.querySelectorAll("#view-time tbody tr")].find((r) => r.textContent.includes("Smoke test research"));
+  return tr ? tr.cells[4].textContent.trim() : "ROW NOT FOUND";
+});
+check("billed entry reads Invoiced in Time & expenses", billedRowStatus === "Invoiced", billedRowStatus);
+await page.goto(base + "/#/matter/m-0147", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+const matterRowStatus = await page.evaluate(() => {
+  const tr = [...document.querySelectorAll("#view-matter-detail tbody tr")].find((r) => r.textContent.includes("Smoke test research"));
+  return tr ? tr.cells[4].textContent.trim() : "ROW NOT FOUND";
+});
+check("billed entry reads Invoiced in the matter Time entries table too", matterRowStatus === "Invoiced", matterRowStatus);
+await page.goto(base + "/#/invoices", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+await page.click('#view-invoices [data-action="open-flow"][data-flow="bill"]');
+await page.waitForTimeout(400);
+await page.selectOption('select[data-f="clientId"]', "c-singh");
+await page.waitForTimeout(300);
+check("fresh bill for Singh finds no billable activities (0 lines, $0)",
+  (await page.locator("#flow-overlay").innerText()).includes("0 billable lines")
+  && (await page.locator("#flow-overlay").innerText()).includes("$0"));
+await page.click("#flow-cancel");
+await page.waitForTimeout(300);
 // Record payment on INV-2026-001 ($4,600 Sent) -> Paid; collected becomes $12,100.
 await page.click('[data-pay-invoice="inv-001"]');
 await page.waitForTimeout(400);
@@ -298,6 +337,45 @@ check("Today collected is now $12,100 after the payment", (await page.locator("#
 await page.goto(base + "/#/accounts", { waitUntil: "networkidle" });
 await page.waitForTimeout(400);
 check("Accounts renders Operating + Trust", (await page.locator("#view-accounts").innerText()).includes("Operating account") && (await page.locator("#view-accounts").innerText()).includes("Trust account"));
+
+// Fix round 2: a $0 trust row is not rendered in the Trust ledger (per-matter
+// or All). The row is injected into the stored state, like the live browser's
+// stored UAT entries — the seed itself has no $0 rows.
+await page.evaluate(() => {
+  const st = JSON.parse(localStorage.getItem("easylaw-v1"));
+  st.trustTx.push({ id: "tt-smoke-zero", matterId: "m-0155", client: "c-rossi", date: "2026-12-01", type: "Used", amount: 0, note: "Trust transfer for fees" });
+  localStorage.setItem("easylaw-v1", JSON.stringify(st));
+});
+await page.reload({ waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+await page.goto(base + "/#/accounts", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+await page.click('[data-acc-tab="trust"]');
+await page.waitForTimeout(400);
+await page.selectOption("#acc-matter", "m-0155");
+await page.waitForTimeout(400);
+check("$0 trust row is not rendered in the per-matter trust ledger (real rows still show)",
+  !(await page.locator("#view-accounts").innerText()).includes("Trust transfer for fees")
+  && (await page.locator("#view-accounts").innerText()).includes("Retainer on account")
+  && (await page.locator("#view-accounts").innerText()).includes("$2,500"));
+check("trust forecast shows weeks + depletion date for M-2026-0155",
+  (await page.locator("#view-accounts").innerText()).includes("weeks")
+  && (await page.locator("#view-accounts").innerText()).includes("Depletes"));
+await page.selectOption("#acc-matter", "All");
+await page.waitForTimeout(400);
+check("$0 trust row is not rendered under All either (aggregate still $11,000 / $4,000 / $7,000)",
+  !(await page.locator("#view-accounts").innerText()).includes("Trust transfer for fees")
+  && (await page.locator("#view-accounts").innerText()).includes("$7,000"));
+// Clean up the injected row so later checks see the pristine seed state
+// (it would otherwise add a 13th transaction to Reconciliation and leave
+// the matter filter on "All"). Reload restores the default tab + matter.
+await page.evaluate(() => {
+  const st = JSON.parse(localStorage.getItem("easylaw-v1"));
+  st.trustTx = st.trustTx.filter((x) => x.id !== "tt-smoke-zero");
+  localStorage.setItem("easylaw-v1", JSON.stringify(st));
+});
+await page.reload({ waitUntil: "networkidle" });
+await page.waitForTimeout(400);
 check("Accounts states trust is never revenue", (await page.locator("#view-accounts").innerText()).includes("Trust is never revenue"));
 await page.click('[data-acc-tab="trust"]');
 await page.waitForTimeout(300);
@@ -503,6 +581,105 @@ check("New bill review: Confirm is inside the viewport at 1920x800",
   !!billConfirm && billConfirm.y >= 0 && billConfirm.y + billConfirm.height <= 800, JSON.stringify(billConfirm));
 await page.click("#flow-cancel");
 await page.waitForTimeout(300);
+
+// Fix round 2: Next/Confirm visible + clickable at every step, every dialog,
+// every viewport — and no horizontal overflow inside the modal. The round-1
+// smoke only checked Y at 1920x800; the live browser still showed a
+// horizontal scrollbar with Next off-screen right (the checkbox's 100%-wide
+// block + the flex-item automatic minimum size). The steps row scrolls
+// horizontally by design and is excluded from the overflow check.
+const modalState = () => page.evaluate(() => {
+  const modal = document.querySelector("#flow-overlay .modal, #wiz-overlay .modal");
+  if (!modal) return null;
+  const btn = document.querySelector("#flow-next, #flow-confirm, #wiz-next, #wiz-confirm");
+  const bb = btn ? btn.getBoundingClientRect() : null;
+  const over = [];
+  modal.querySelectorAll("*").forEach((el) => {
+    if (el.classList && el.classList.contains("wizard-steps")) return;
+    if (el.scrollWidth > el.clientWidth + 1) over.push(`${el.tagName}.${typeof el.className === "string" ? el.className.split(" ")[0] : ""}`);
+  });
+  const cb = document.querySelector('input[data-f="grouped"]');
+  return {
+    vw: window.innerWidth, vh: window.innerHeight,
+    docSW: document.documentElement.scrollWidth,
+    btn: bb ? { id: btn.id, x: Math.round(bb.x), right: Math.round(bb.right), y: Math.round(bb.y), bottom: Math.round(bb.bottom) } : null,
+    over,
+    checkbox: cb ? { display: getComputedStyle(cb).display, w: Math.round(cb.getBoundingClientRect().width) } : null,
+  };
+});
+async function checkModal(label, wantCheckbox = false) {
+  const s = await modalState();
+  const btnOk = !!s && !!s.btn && s.btn.x >= 0 && s.btn.right <= s.vw && s.btn.y >= 0 && s.btn.bottom <= s.vh;
+  check(`${label}: primary button inside the viewport (x and y)`, btnOk, JSON.stringify(s && s.btn));
+  check(`${label}: no horizontal overflow inside the modal`, !!s && s.over.length === 0, s ? s.over.join(", ") : "no modal");
+  check(`${label}: no page-level horizontal overflow from the dialog`, !!s && s.docSW <= s.vw, s ? `scrollWidth ${s.docSW} vs viewport ${s.vw}` : "no modal");
+  if (wantCheckbox) {
+    check(`${label}: Group checkbox is inline beside its label (not a 100%-wide block)`,
+      !!s && !!s.checkbox && (s.checkbox.display === "inline-block" || s.checkbox.display === "inline") && s.checkbox.w <= 24,
+      JSON.stringify(s && s.checkbox));
+  }
+}
+async function openMatterFlow() {
+  await page.goto(base + "/#/matters", { waitUntil: "networkidle" });
+  await page.waitForTimeout(300);
+  await page.click('#view-matters [data-action="open-flow"][data-flow="matter"]');
+  await page.waitForTimeout(350);
+}
+async function openBillFlow() {
+  await page.goto(base + "/#/invoices", { waitUntil: "networkidle" });
+  await page.waitForTimeout(300);
+  await page.click('#view-invoices [data-action="open-flow"][data-flow="bill"]');
+  await page.waitForTimeout(350);
+}
+for (const [vw, vh] of [[1920, 800], [1280, 800], [1024, 768], [390, 844]]) {
+  await page.setViewportSize({ width: vw, height: vh });
+  await openMatterFlow();
+  await checkModal(`New matter step 1 at ${vw}x${vh}`, true);
+  await page.selectOption('select[data-f="client"]', { index: 1 });
+  await page.fill('textarea[data-f="name"]', "Smoke matter loop");
+  await page.click("#flow-next");
+  await page.waitForTimeout(300);
+  await checkModal(`New matter step 2 at ${vw}x${vh}`);
+  await page.click("#flow-next");
+  await page.waitForTimeout(300);
+  await checkModal(`New matter step 3 at ${vw}x${vh}`);
+  await page.click("#flow-cancel");
+  await page.waitForTimeout(250);
+}
+// Bill + contact + time wizard at desktop and phone widths (Rossi still has
+// billable lines after the Singh bill, so the bill flow reaches review).
+for (const [vw, vh] of [[1920, 800], [390, 844]]) {
+  await page.setViewportSize({ width: vw, height: vh });
+  await openBillFlow();
+  await checkModal(`New bill step 1 at ${vw}x${vh}`);
+  await page.selectOption('select[data-f="clientId"]', "c-rossi");
+  await page.waitForTimeout(250);
+  await checkModal(`New bill step 1 (Rossi) at ${vw}x${vh}`);
+  await page.click("#flow-next");
+  await page.waitForTimeout(300);
+  await checkModal(`New bill step 2 at ${vw}x${vh}`);
+  await page.click("#flow-next");
+  await page.waitForTimeout(300);
+  await checkModal(`New bill step 3 at ${vw}x${vh}`);
+  await page.click("#flow-cancel");
+  await page.waitForTimeout(250);
+  await page.goto(base + "/#/contacts", { waitUntil: "networkidle" });
+  await page.waitForTimeout(300);
+  await page.click("#create-btn");
+  await page.waitForTimeout(250);
+  await page.click('[data-create="newContact"]');
+  await page.waitForTimeout(350);
+  await checkModal(`New contact at ${vw}x${vh}`);
+  await page.click("#flow-cancel");
+  await page.waitForTimeout(250);
+  await page.goto(base + "/#/today", { waitUntil: "networkidle" });
+  await page.waitForTimeout(300);
+  await page.click('.view-head [data-action="open-time-wizard"]');
+  await page.waitForTimeout(350);
+  await checkModal(`Time wizard step 1 at ${vw}x${vh}`);
+  await page.click("#wiz-cancel");
+  await page.waitForTimeout(250);
+}
 await page.setViewportSize({ width: 1280, height: 900 });
 
 // New person with repeatable email / phone / address (Clio's Add fields).

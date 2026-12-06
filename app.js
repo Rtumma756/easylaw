@@ -10,7 +10,7 @@
 // is a placeholder.
 import { loadState, saveState } from "./store.js";
 import { matterFinance, firmTotals } from "./seed.js";
-import { fmtCAD, fmtHours, entryDollars, buildTimeEntry, findOverlap, RATES, CATEGORIES } from "./finance.js";
+import { fmtCAD, fmtHours, entryDollars, entryStatusKey, buildTimeEntry, findOverlap, RATES, CATEGORIES } from "./finance.js";
 import { fmtDateShort, iso, plainDue } from "./rules.js";
 import { STRINGS, tr } from "./i18n.js";
 import { renderCalendar, renderInbox, renderDocuments, renderTasks, renderTime, renderInvoices, renderAccounts, renderDocketing, renderUpdates, renderReports, flowHtml, wireFlow, openFlow, handleInline, conflictSearch, mod, DOCKETCA_URL, LEGALHELP_URL } from "./fin.js";
@@ -370,12 +370,12 @@ function renderMatterDetail(id) {
     </div>
     <div class="card"><h2>${esc(t("timeEntries"))}</h2>
       <div class="table-wrap"><table class="data-table"><thead><tr><th>${esc(t("date"))}</th><th>${esc(t("item"))}</th><th>${esc(t("category"))}</th><th>${esc(t("hours"))}</th><th>${esc(t("status"))}</th><th>${esc(t("amount"))}</th></tr></thead>
-      <tbody>${mf.entries.map((e) => `<tr><td>${fmtDateShort(new Date(e.date + "T12:00:00"), lang)}</td><td>${esc(e.item)}</td><td>${esc(e.category)}</td><td>${fmtHours(e.hours)}</td><td>${esc(e.status)}</td><td>${fmtCAD(entryDollars(e))}</td></tr>`).join("")}</tbody></table></div>
+      <tbody>${mf.entries.map((e) => `<tr><td>${fmtDateShort(new Date(e.date + "T12:00:00"), lang)}</td><td>${esc(e.item)}</td><td>${esc(e.category)}</td><td>${fmtHours(e.hours)}</td><td>${esc(t(entryStatusKey(e)))}</td><td>${fmtCAD(entryDollars(e))}</td></tr>`).join("")}</tbody></table></div>
       <p class="muted">${esc(t("total"))}: ${fmtCAD(mf.billed + mf.unbilled)} · ${fmtHours(mf.hours)} ${t("recordedHours").toLowerCase()}</p>
     </div>
     <div class="card"><h2>${esc(t("trustLedger"))}</h2>
       <div class="table-wrap"><table class="data-table"><thead><tr><th>${esc(t("date"))}</th><th>${esc(t("item"))}</th><th>${esc(t("status"))}</th><th>${esc(t("amount"))}</th></tr></thead>
-      <tbody>${state.trustTx.filter((x) => x.matterId === m.id).map((x) => `<tr><td>${fmtDateShort(new Date(x.date + "T12:00:00"), lang)}</td><td>${esc(x.note)}</td><td>${esc(t(x.type === "Received" ? "received" : x.type === "Used" ? "used" : "replenished"))}</td><td>${fmtCAD(x.amount)}</td></tr>`).join("")}</tbody></table></div>
+      <tbody>${state.trustTx.filter((x) => x.matterId === m.id && x.amount !== 0).map((x) => `<tr><td>${fmtDateShort(new Date(x.date + "T12:00:00"), lang)}</td><td>${esc(x.note)}</td><td>${esc(t(x.type === "Received" ? "received" : x.type === "Used" ? "used" : "replenished"))}</td><td>${fmtCAD(x.amount)}</td></tr>`).join("")}</tbody></table></div>
       <p class="muted">${esc(t("balance"))}: ${fmtCAD(mf.trust.balance)} (${esc(t("received"))} ${fmtCAD(mf.trust.received)} − ${esc(t("used"))} ${fmtCAD(mf.trust.used)})</p>
     </div>
     <div class="two-col">

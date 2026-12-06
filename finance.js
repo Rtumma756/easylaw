@@ -73,6 +73,22 @@ export function entryBilling(e) {
   return e.billing || "Unbilled";
 }
 
+// Display status of a time entry — ONE vocabulary in every view (Time &
+// expenses AND the matter Time entries table). A billable entry reads its
+// BILLING state, not its status field: freshly logged work is "Unbilled",
+// it becomes "Invoiced" only when a bill is actually generated for it, and
+// collected work reads "Paid". The status field alone ("Billable") never
+// appears as a displayed status — it hid billed work behind the word
+// "Billable" in both views. Returns an i18n key.
+export function entryStatusKey(e) {
+  if (e.status === "Non-billable") return "nonBillable";
+  if (e.status === "Unbilled") return "unbilled";
+  const b = entryBilling(e);
+  if (b === "Invoiced") return "invoiced";
+  if (b === "Paid") return "paid";
+  return "unbilled";
+}
+
 // ---- Matter-wise time docketing: build a real docket entry ----
 // Amounts use the activity rates (RATES) — the same rates every seeded
 // entry uses. A matter's hourlyRate is its standard/reference rate, not
@@ -199,12 +215,20 @@ export function avgWeeklyFees(entries, today = new Date()) {
 
 // Retainer depletion forecast. burn = avg weekly fees; Conservative burns 25%
 // faster, Optimistic 25% slower. Runway in weeks + projected depletion date.
+// Day granularity: the anchor is today's DATE (local midnight), not the live
+// clock — anchoring on `new Date()` made the depletion date jitter (and the
+// rounded weeks flip near a boundary) minute-to-minute, so the displayed
+// forecast changed within a day with no new entries. The depletion date is
+// formatted from local parts, never toISOString (UTC would shift the day for
+// evening hours in the Americas).
 export function forecastRunway(remaining, avgWeekly, today = new Date()) {
   if (!avgWeekly || avgWeekly <= 0 || remaining <= 0) return { expected: null, conservative: null, optimistic: null, depletionDate: null };
+  const day = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const isoLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const mk = (burn) => {
     const weeks = remaining / burn;
-    const depletion = new Date(today.getTime() + weeks * 7 * 86400000);
-    return { weeks: Math.round(weeks * 10) / 10, depletion: depletion.toISOString().slice(0, 10) };
+    const depletion = new Date(day.getTime() + weeks * 7 * 86400000);
+    return { weeks: Math.round(weeks * 10) / 10, depletion: isoLocal(depletion) };
   };
   const expected = mk(avgWeekly);
   return { expected, conservative: mk(avgWeekly * 1.25), optimistic: mk(avgWeekly * 0.75), depletionDate: expected.depletion };

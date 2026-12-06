@@ -1,5 +1,8 @@
 // EasyLaw live probe — checks the deployed site answers and serves the app.
 // Run: node tests/live-probe.mjs [url]
+import fs from "node:fs";
+import path from "node:path";
+import { createHash } from "node:crypto";
 const BASE = process.argv[2] || "https://easylaw-rtumma756.vercel.app"; // bare easylaw.vercel.app is taken by another project
 let pass = 0, fail = 0;
 function check(name, cond, extra = "") {
@@ -100,6 +103,37 @@ check("reports.js served shows the Billed + Unbilled = total work value line",
   reportsJs2.includes('} = ${C.esc(C.t("totalWorkValue"))}'));
 check("i18n.js served rewords the Why-panel DocketCA link (no specific-deadline promise)",
   i18n.includes("Open DocketCA — deadline, rule and financial views") && !i18n.includes("Open this deadline in DocketCA"));
+
+// Fix round 2 (Dec 5 UAT): dialog horizontal overflow, entry status after
+// billing, trust forecast drift, $0 trust rows.
+check("styles.css served caps the modal horizontally (min-width 0 + viewport cap)",
+  stylesCss.includes("min-width: 0; max-width: min(560px, calc(100vw - 1.6rem))"));
+check("styles.css served wraps the modal footer and keeps dialogs from scrolling sideways",
+  stylesCss.includes(".modal-foot { display: flex; flex-wrap: wrap;") && stylesCss.includes("overflow-x: hidden;"));
+check("styles.css served keeps checkboxes inline beside their label",
+  stylesCss.includes('.field > input:not([type="checkbox"]):not([type="radio"])'));
+check("finance.js served exposes the unified entry display status",
+  financeJs.includes("export function entryStatusKey"));
+check("finance.js served anchors the trust forecast on the local date (day granularity)",
+  financeJs.includes("today.getFullYear(), today.getMonth(), today.getDate()"));
+check("fin.js served renders the entry display status in Time & expenses",
+  finJs.includes("C.t(entryStatusKey(e))"));
+check("fin.js served suppresses $0 trust rows in the ledger",
+  finJs.includes(".filter((x) => x.amount !== 0)"));
+check("app.js served renders the entry display status in the matter Time entries table and suppresses $0 trust rows",
+  appJs.includes("entryStatusKey(e)") && appJs.includes("x.matterId === m.id && x.amount !== 0"));
+// The live deployment must serve exactly this commit's files — byte identity,
+// not just markers (the bare easylaw.vercel.app name belongs to another
+// project, so the fallback alias is the live URL).
+{
+  const localRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+  const hash = (s) => createHash("md5").update(s).digest("hex");
+  for (const f of ["/rules.js", "/finance.js", "/permissions.js", "/seed.js", "/store.js", "/i18n.js", "/app.js", "/fin.js", "/reports.js", "/stepart.js", "/styles.css", "/index.html"]) {
+    const served = await get(f);
+    const local = fs.readFileSync(path.join(localRoot, f.replace(/^\//, "")), "utf-8");
+    check(`live ${f} byte-matches the local commit`, hash(served.text) === hash(local), `served ${served.text.length}B local ${local.length}B`);
+  }
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

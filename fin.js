@@ -2,7 +2,7 @@
 // Every view here renders from the one shared ledger (seed.js matterFinance
 // / firmTotals over finance.js). Trust is NEVER revenue and NEVER budget.
 // Nothing here sends, spends, or stores files: drafts only, metadata only.
-import { fmtCAD, fmtHours, entryDollars, entryBilling, CATEGORIES, forecastRunway, avgWeeklyFees, retainerSummary } from "./finance.js";
+import { fmtCAD, fmtHours, entryDollars, entryBilling, entryStatusKey, CATEGORIES, forecastRunway, avgWeeklyFees, retainerSummary } from "./finance.js";
 import { buildChart, cascadeRows, RULE_SETS, DEMO_NOTICE, iso, parseISO, addCalDays, fmtDateShort, plainDue } from "./rules.js";
 import { matterFinance, firmTotals } from "./seed.js";
 import { canDo, canEditEntry } from "./permissions.js";
@@ -252,7 +252,7 @@ export function renderTime(C) {
   const entryRows = showTime ? entries.map((e) => {
     const m = C.matterById(e.matterId);
     const canEdit = canEditEntry(me.role, e.owner, C.state.currentUserId);
-    return `<tr><td>${fmtDateShort(new Date(e.date + "T12:00:00"), C.lang)}</td><td>${C.esc(e.item)}</td><td>${C.esc(e.category)}</td><td>${fmtHours(e.hours)}</td><td>${C.esc(e.status)}</td><td>${fmtCAD(entryDollars(e))}</td><td>${C.esc(e.rateSource || "")} ${e.rate ? fmtCAD(e.rate) + C.t("perHour") : ""}</td><td>${m ? C.esc(m.name) : ""}</td><td>${C.esc(C.userById(e.owner).name)}</td>
+    return `<tr><td>${fmtDateShort(new Date(e.date + "T12:00:00"), C.lang)}</td><td>${C.esc(e.item)}</td><td>${C.esc(e.category)}</td><td>${fmtHours(e.hours)}</td><td>${C.esc(C.t(entryStatusKey(e)))}</td><td>${fmtCAD(entryDollars(e))}</td><td>${C.esc(e.rateSource || "")} ${e.rate ? fmtCAD(e.rate) + C.t("perHour") : ""}</td><td>${m ? C.esc(m.name) : ""}</td><td>${C.esc(C.userById(e.owner).name)}</td>
       <td><button data-entry-edit="${e.id}" ${canEdit ? "" : 'data-gated="1"'}>${C.esc(C.t("edit"))}</button> <button data-entry-delete="${e.id}" ${canEdit ? "" : 'data-gated="1"'}>${C.esc(C.t("delete"))}</button>${e.status === "Unbilled" ? ` <button data-entry-approve="${e.id}">${C.esc(C.t("approveBillable"))}</button>` : ""}</td></tr>`;
   }).join("") : "";
   const expRows = showExp ? expenses.map((x) => {
@@ -349,7 +349,12 @@ export function renderAccounts(C) {
     const entries = isAll ? C.state.timeEntries : C.state.timeEntries.filter((e) => e.matterId === m.id);
     const fc = forecastRunway(trust.balance, avgWeeklyFees(entries));
     const alert = isAll ? { level: "none", usedPct: 0 } : trustAlert(C.state, m.id);
-    const txs = isAll ? C.state.trustTx : C.state.trustTx.filter((x) => x.matterId === m.id);
+    // Zero-amount trust rows carry no information (they add $0 to received,
+    // used and balance) — a $0 "transfer" row in the ledger is noise, so it
+    // is not rendered. The seed has no $0 rows; they arrive from
+    // empty-amount submissions held in a stored browser state. Totals are
+    // unaffected (0 contributes nothing), so the seed figures are unchanged.
+    const txs = (isAll ? C.state.trustTx : C.state.trustTx.filter((x) => x.matterId === m.id)).filter((x) => x.amount !== 0);
     // The trust-record buttons need a matter; under "All" they open on the
     // first matter (the dialog itself lets the user pick any matter).
     const btnMatter = m ? m.id : C.state.matters[0].id;
