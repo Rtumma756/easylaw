@@ -49,7 +49,7 @@ const finJs = (await get("/fin.js")).text;
 check("fin.js served contains all module renderers", ["renderCalendar", "renderInbox", "renderDocuments", "renderTasks", "renderTime", "renderInvoices", "renderAccounts", "renderDocketing", "renderUpdates", "renderReports"].every((f) => finJs.includes(f)));
 check("fin.js served contains the bill-generation + trust helpers", finJs.includes("billableActivities") && finJs.includes("trustAlert"));
 check("fin.js served contains the DocketCA + Legal Help links", finJs.includes("https://docketca.vercel.app") && finJs.includes("https://legal-help-app.vercel.app"));
-check("fin.js served contains the DEMO notice", finJs.includes("DEMO — not lawyer-verified"));
+check("fin.js served contains the DEMO notice", finJs.includes("DEMO_NOTICE") && finJs.includes("demoRuleSets"));
 check("fin.js served is under the 90KB upload cap", finJs.length < 90 * 1024, `${finJs.length} bytes`);
 check("app.js served contains the Log time action", appJs.includes("logTime") && appJs.includes("todaysLoggedTime"));
 check("seed.js served contains matter hourlyRate values", seed.includes("hourlyRate") && seed.includes("350"));
