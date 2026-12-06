@@ -159,7 +159,7 @@ session; nothing was created, saved, sent, invited or paid there.
   Time & expenses, Invoices, Accounts, Docketing, Client updates, Reports,
   Create (+) remaining ten items, Start timer, Users/roles enforcement,
   Matters/Contacts create-edit, in-module connected-app links).
-  Suites: regression 266/266, DOM smoke 242/242, viewport-390 59/59, live probe 80/80 (against the live deployment, incl. byte-identity of every served file).
+  Suites: regression 275/275, DOM smoke 248/248, viewport-390 59/59, live probe 82/82 (against the live deployment, incl. byte-identity of every served file).
 - **Calendar:** Month/Week/Day/List views; new event in Clio's field order
   (Title, All day, Start/End, Event type, Matter, Calendar, Location,
   Attendees, Description); calendars My, Firm, Tasks, Statute of
@@ -311,6 +311,18 @@ session; nothing was created, saved, sent, invited or paid there.
   threaded through stepArtHtml; no selection yet → first client, as
   before), and bill Review shows no strip — the real summary is directly
   below (same reason as the time wizard's round-3 Review).
+- **Matter sample stuck on the first client/matter (fix round 5, Dec 5,
+  2026):** same defect class as the bill strip — the New matter strip
+  always described the FIRST matter (Harpreet Singh / Litigation /
+  Hourly · $350/h), so creating a matter for Maria Rossi still showed
+  Singh's sample, including on Review above the real summary. The strip
+  now follows the flow's entered client, practice area, fee arrangement
+  and rate (`opts` threaded through stepArtHtml; nothing entered yet →
+  first client/matter, as before), and matter Review shows no strip. An
+  entered arrangement never borrows the first matter's rate (a Fixed-fee
+  matter shows no $ rate). The strip follows SELECT changes live
+  (wireFlow re-renders on change); the rate is a number input, so it
+  lands on the next render.
 - **DocketCA links (fix round, Dec 5, 2026):** the Why-panel link reads
   "Open DocketCA — deadline, rule and financial views" — it no longer
   promises a specific deadline, because DocketCA has no deep-link route

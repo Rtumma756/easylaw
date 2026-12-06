@@ -834,5 +834,78 @@ check("fin.js stays under the 90KB single-file upload cap (Reports split out in 
   closeFlow();
 }
 
+// ---- 20. Fix round 5 (Dec 5, 2026 UAT): matter sample strip stuck on the
+// first client/matter ----
+// Same defect class as the bill strip in round 4: the New matter strip
+// always described the FIRST matter (Harpreet Singh / Litigation /
+// Hourly · $350/h), so creating a matter for Maria Rossi still showed
+// Singh's sample — including on Review, above the real summary. Fix:
+// thread the flow's entered client, practice area, fee arrangement and
+// rate through (same pattern as the bill's clientId), and show no strip
+// on Review. The strip follows the selection live because wireFlow
+// re-renders on SELECT change (client, practice area, fee arrangement);
+// the rate is a number input, so it lands on the next render.
+{
+  const finJs5 = fs.readFileSync(new URL("../fin.js", import.meta.url), "utf-8");
+  check("fix5: fin.js passes the matter flow's entered client/area/fee/rate to stepArtHtml (no strip on Review)",
+    finJs5.includes('flow.kind === "matter" ? { clientId: d.client, practiceArea: d.customArea || d.practiceArea, feeArrangement: d.feeArrangement, hourlyRate: d.hourlyRate, noSample: flow.step === 3 }'));
+  const fakeC5 = { state: seed, t: (k) => STRINGS.en[k] ?? k, esc: (s) => String(s ?? ""), lang: "en" };
+  // Matter strip follows the selected client (area/fee still the first
+  // matter's sample until entered on step 2).
+  const rossiStrip5 = stepArtHtml(fakeC5, "matter", 1, { clientId: "c-rossi" });
+  check("fix5: matter sample strip follows the selected client (Rossi, not Singh)",
+    rossiStrip5.includes("Maria Rossi") && !rossiStrip5.includes("Harpreet Singh")
+    && rossiStrip5.includes("Litigation") && rossiStrip5.includes("Hourly · $350/h"));
+  // Entered area/fee/rate follow too.
+  const rossiEntered = stepArtHtml(fakeC5, "matter", 2, { clientId: "c-rossi", practiceArea: "Family", feeArrangement: "Hourly", hourlyRate: "300" });
+  check("fix5: matter sample strip follows the entered area/fee/rate (Family, Hourly · $300/h)",
+    rossiEntered.includes("Maria Rossi") && rossiEntered.includes("Family")
+    && rossiEntered.includes("Hourly · $300/h") && !rossiEntered.includes("$350/h"));
+  // An entered arrangement never borrows the first matter's rate.
+  const rossiFixed = stepArtHtml(fakeC5, "matter", 2, { clientId: "c-rossi", practiceArea: "Real estate", feeArrangement: "Fixed fee" });
+  check("fix5: entered Fixed fee shows no borrowed rate (no $ figure in the strip)",
+    rossiFixed.includes("Maria Rossi") && rossiFixed.includes("Real estate")
+    && rossiFixed.includes("Fixed fee") && !rossiFixed.includes("$"));
+  // No selection yet → first client/matter, as before.
+  const defaultStrip5 = stepArtHtml(fakeC5, "matter", 1);
+  check("fix5: matter sample strip with no selection still falls back to the first client/matter (Singh)",
+    defaultStrip5.includes("Harpreet Singh") && defaultStrip5.includes("Litigation") && defaultStrip5.includes("Hourly · $350/h"));
+  // Review shows no strip; steps 1–2 keep it.
+  check("fix5: matter Review renders the art banner but no sample strip",
+    stepArtHtml(fakeC5, "matter", 3, { clientId: "c-rossi", noSample: true }).includes("step-art")
+    && !stepArtHtml(fakeC5, "matter", 3, { clientId: "c-rossi", noSample: true }).includes("sample-strip"));
+  check("fix5: matter steps 1–2 keep the (now entry-following) sample strip",
+    stepArtHtml(fakeC5, "matter", 1, { clientId: "c-rossi" }).includes("sample-strip")
+    && stepArtHtml(fakeC5, "matter", 2, { clientId: "c-rossi" }).includes("sample-strip"));
+  // Flow level: the strip in the rendered dialog follows d.client, and
+  // Review has no strip while the real summary names Rossi. The step-2
+  // body also lists every contact in the related-contact select, so the
+  // "not Singh" assertion is scoped to the strip itself.
+  const today5 = iso(new Date());
+  const mockC5 = (s) => ({
+    state: s, save() {}, setFlash() {}, render() {},
+    t: (k) => STRINGS.en[k] ?? k, esc: (v) => String(v ?? ""), lang: "en", todayISO: () => today5,
+    matterById: (id) => s.matters.find((m) => m.id === id),
+    contactById: (id) => s.contacts.find((c) => c.id === id),
+    userById: (id) => s.users.find((u) => u.id === id),
+    me: () => s.users[0],
+    statCard: (label, value, sub) => `<div class="stat"><span>${label}</span><strong>${value}</strong><span>${sub}</span></div>`,
+  });
+  const stripOf = (html) => { const i = html.indexOf("sample-strip"); return i < 0 ? "" : html.slice(i, html.indexOf("</div>", i)); };
+  openFlow("matter", { client: "c-rossi", name: "Rossi v. Test", practiceArea: "Family", feeArrangement: "Hourly", hourlyRate: "300" });
+  flow.step = 2;
+  const matterStep2 = flowHtml(mockC5(seed));
+  const matterStrip2 = stripOf(matterStep2);
+  check("fix5: matter step 2 dialog strip names the entered client/area/rate (Rossi, Family, $300/h)",
+    matterStrip2.includes("Maria Rossi") && matterStrip2.includes("Family") && matterStrip2.includes("$300/h")
+    && !matterStrip2.includes("Harpreet Singh"), matterStrip2);
+  flow.step = 3;
+  const matterReview = flowHtml(mockC5(seed));
+  check("fix5: matter Review dialog has no sample strip and its summary names Rossi (Family, Hourly)",
+    !matterReview.includes("sample-strip") && matterReview.includes("Maria Rossi")
+    && matterReview.includes("Family") && matterReview.includes("Hourly"), matterReview.slice(0, 300));
+  closeFlow();
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -122,6 +122,12 @@ check("fin.js served suppresses $0 trust rows in the ledger",
   finJs.includes(".filter((x) => x.amount !== 0)"));
 check("app.js served renders the entry display status in the matter Time entries table and suppresses $0 trust rows",
   appJs.includes("entryStatusKey(e)") && appJs.includes("x.matterId === m.id && x.amount !== 0"));
+
+// Fix round 5 (Dec 5 UAT): matter sample strip follows the entered client.
+check("fin.js served threads the matter flow's entered client/area/fee/rate into the sample strip (no strip on Review)",
+  finJs.includes('flow.kind === "matter" ? { clientId: d.client, practiceArea: d.customArea || d.practiceArea, feeArrangement: d.feeArrangement, hourlyRate: d.hourlyRate, noSample: flow.step === 3 }'));
+check("stepart.js served lets the matter strip follow the flow's selected client",
+  stepartJs.includes('opts.clientId && st.contacts.find((c) => c.id === opts.clientId)'));
 // The live deployment must serve exactly this commit's files — byte identity,
 // not just markers (the bare easylaw.vercel.app name belongs to another
 // project, so the fallback alias is the live URL).

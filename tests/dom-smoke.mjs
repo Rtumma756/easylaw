@@ -631,6 +631,46 @@ check("bill Review: real summary names the selected client and its total matches
 await page.click("#flow-cancel");
 await page.waitForTimeout(300);
 
+// Round 5: the matter sample strip showed the FIRST client/matter while
+// the user was creating a different one (same defect as the bill strip in
+// round 4). It must follow the entered client, area and fee, and Review
+// shows no strip (the real summary is directly below). The strip follows
+// SELECT changes live (wireFlow re-renders on change).
+await page.click("#create-btn");
+await page.waitForTimeout(300);
+await page.click('[data-create="newMatter"]');
+await page.waitForTimeout(400);
+await page.selectOption('select[data-f="client"]', "c-rossi");
+await page.waitForTimeout(300);
+const matterStrip1 = await page.locator("#flow-overlay .sample-strip").innerText();
+check("matter step 1: sample strip follows the selected client (Maria Rossi, not Harpreet Singh)",
+  matterStrip1.includes("Maria Rossi") && !matterStrip1.includes("Harpreet Singh"), matterStrip1);
+await page.fill('textarea[data-f="name"]', "Smoke Rossi matter");
+await page.click("#flow-next");
+await page.waitForTimeout(300);
+const matterStrip2 = await page.locator("#flow-overlay .sample-strip").innerText();
+check("matter step 2: sample strip still follows the selected client (Rossi)",
+  matterStrip2.includes("Maria Rossi") && !matterStrip2.includes("Harpreet Singh"), matterStrip2);
+await page.selectOption('select[data-f="practiceArea"]', "Family");
+await page.waitForTimeout(300);
+const matterStrip3 = await page.locator("#flow-overlay .sample-strip").innerText();
+check("matter step 2: sample strip follows the entered practice area (Family)",
+  matterStrip3.includes("Family"), matterStrip3);
+await page.selectOption('select[data-f="feeArrangement"]', "Fixed fee");
+await page.waitForTimeout(300);
+const matterStrip4 = await page.locator("#flow-overlay .sample-strip").innerText();
+check("matter step 2: sample strip follows the entered fee (Fixed fee, no borrowed $350/h rate)",
+  matterStrip4.includes("Fixed fee") && !matterStrip4.includes("$350/h"), matterStrip4);
+await page.click("#flow-next");
+await page.waitForTimeout(300);
+check("matter Review: no sample strip (real summary directly below)",
+  (await page.locator("#flow-overlay .sample-strip").count()) === 0);
+const matterFacts = await page.locator("#flow-overlay .facts").innerText();
+check("matter Review: real summary names the entered client, area and fee",
+  matterFacts.includes("Maria Rossi") && matterFacts.includes("Family") && matterFacts.includes("Fixed fee"), matterFacts);
+await page.click("#flow-cancel");
+await page.waitForTimeout(300);
+
 // Fix round 2: Next/Confirm visible + clickable at every step, every dialog,
 // every viewport — and no horizontal overflow inside the modal. The round-1
 // smoke only checked Y at 1920x800; the live browser still showed a

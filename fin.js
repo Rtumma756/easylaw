@@ -646,8 +646,13 @@ export function flowHtml(C) {
   // and Review (step 3) shows no strip — the real client/lines/total summary
   // is directly below, so a sample above it would read as the bill's own
   // figures (same reason as the time wizard's round-3 Review).
+  // Round 5: the matter strip follows the flow's entered client, practice
+  // area, fee arrangement and rate the same way (d.client / d.customArea /
+  // d.practiceArea / d.feeArrangement / d.hourlyRate); Review shows no strip.
   const art = stepArtHtml(C, flow.kind, flow.step,
-    flow.kind === "bill" ? { clientId: d.clientId, noSample: flow.step === 3 } : {});
+    flow.kind === "bill" ? { clientId: d.clientId, noSample: flow.step === 3 }
+    : flow.kind === "matter" ? { clientId: d.client, practiceArea: d.customArea || d.practiceArea, feeArrangement: d.feeArrangement, hourlyRate: d.hourlyRate, noSample: flow.step === 3 }
+    : {});
   return `<div class="modal-overlay" id="flow-overlay"><div class="modal" role="dialog" aria-label="${C.esc(C.t(titleKey))}">
     <div class="modal-head"><h2>${C.esc(C.t(titleKey))}</h2><button id="flow-x" aria-label="${C.esc(C.t("close"))}">×</button></div>
     ${stepBar(C, labels, flow.step)}

@@ -57,6 +57,12 @@ const ART = {
 // $0" on steps 2–3 even when Maria Rossi was selected and the real summary
 // showed "Maria Rossi · 2 billable lines · $645". No selection yet → first
 // client, as before.
+// Round 5: the matter strip follows the flow's entered client, practice
+// area, fee arrangement and rate (opts), same pattern. It used to always
+// describe the FIRST matter (Harpreet Singh / Litigation / Hourly ·
+// $350/h) — creating a matter for Maria Rossi still showed Singh's sample,
+// including on Review above the real summary. Nothing entered yet → first
+// client/matter, as before.
 function sampleChips(C, kind, opts = {}) {
   const st = C.state;
   const firstMatter = st.matters[0];
@@ -66,9 +72,20 @@ function sampleChips(C, kind, opts = {}) {
     return [firstMatter.number, "Research", fmtHours(2), fmtCAD(2 * (RATES.Research || 0))];
   }
   if (kind === "matter") {
-    if (!firstMatter || !firstClient) return [];
-    return [firstClient.name, firstMatter.practiceArea,
-      `${C.t(firstMatter.feeArrangement === "Hourly" ? "hourly" : firstMatter.feeArrangement === "Fixed fee" ? "fixedFee" : "contingency")}${firstMatter.hourlyRate ? ` · ${fmtCAD(firstMatter.hourlyRate)}${C.t("perHour")}` : ""}`];
+    const client = (opts.clientId && st.contacts.find((c) => c.id === opts.clientId)) || firstClient;
+    if (!client) return [];
+    if (!firstMatter && !opts.practiceArea) return [];
+    const area = opts.practiceArea || (firstMatter && firstMatter.practiceArea) || "";
+    const arrangement = opts.feeArrangement || (firstMatter && firstMatter.feeArrangement) || "Hourly";
+    // Rate: an entered rate wins; the first matter's rate is only the
+    // untouched sample — once the user picks an arrangement, a borrowed
+    // rate would read as their own.
+    const enteredRate = Number(opts.hourlyRate);
+    const rate = Number.isFinite(enteredRate) && enteredRate > 0 ? enteredRate
+      : opts.feeArrangement ? 0 : (firstMatter && firstMatter.hourlyRate) || 0;
+    const feeKey = arrangement === "Hourly" ? "hourly" : arrangement === "Fixed fee" ? "fixedFee" : "contingency";
+    return [client.name, area,
+      `${C.t(feeKey)}${rate ? ` · ${fmtCAD(rate)}${C.t("perHour")}` : ""}`];
   }
   if (kind === "bill") {
     const client = (opts.clientId && st.contacts.find((c) => c.id === opts.clientId)) || firstClient;
