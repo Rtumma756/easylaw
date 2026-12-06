@@ -47,8 +47,8 @@ check("Today shows outstanding $7,000", (await page.locator("#view-today").inner
 check("Today shows trust balance $7,000", (await page.locator("#view-today").innerText()).includes("$7,000"));
 check("Today's agenda lists today's events", (await page.locator("#view-today").innerText()).includes("Case conference"));
 check("demo banner on Today", (await page.locator(".demo-banner").innerText()).includes("Demo prototype"));
-check("nav lists Today, Matters, Contacts, Manage only",
-  (await page.locator(".module-nav a").allInnerTexts()).join("|") === "Today|Matters|Contacts|Manage");
+check("nav lists all seven modules in Clio order",
+  (await page.locator(".module-nav a").allInnerTexts()).join("|") === "Today|Calendar|Inbox|Matters|Contacts|Documents|Manage");
 
 // Your tasks tab: current user (Tremblay) has tasks.
 await page.click('[data-today-tab="tasks"]');
@@ -202,6 +202,185 @@ await page.waitForTimeout(500);
 await page.click('a[href="#/matter/m-0151"]');
 await page.waitForTimeout(400);
 check("M-0151 billed stays $3,500 after fixed-fee time", (await page.locator("#view-matter-detail").innerText()).includes("$3,500"));
+
+// ---- Phase 2 modules ----
+await page.goto(base + "/#/calendar", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+check("Calendar month view renders", await page.locator("#view-calendar .cal-table").count() === 1);
+check("Calendar shows the case conference", (await page.locator("#view-calendar").innerText()).includes("Case conference"));
+check("Calendar links out to DocketCA", await page.evaluate(() => [...document.querySelectorAll("#view-calendar a")].some((a) => a.href === "https://docketca.vercel.app/" && a.target === "_blank")));
+await page.click('[data-cal-view="list"]');
+await page.waitForTimeout(300);
+check("Calendar List view renders items", (await page.locator("#view-calendar").innerText()).includes("Mediation session"));
+
+await page.goto(base + "/#/inbox", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+check("Inbox renders with six tabs", (await page.locator("#view-inbox .today-tabs button").count()) === 6);
+await page.click('[data-inbox-tab="portals"]');
+await page.waitForTimeout(300);
+check("Client portals shows Clio's empty state", (await page.locator("#view-inbox").innerText()).includes("No client portals yet"));
+await page.click('[data-inbox-tab="emails"]');
+await page.waitForTimeout(300);
+check("Emails shows the honest browser-only empty state", (await page.locator("#view-inbox").innerText()).includes("no mail connection"));
+
+await page.goto(base + "/#/documents", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+check("Documents renders 8 metadata records", (await page.locator("#view-documents tbody tr").count()) === 8);
+check("Documents labels metadata-only honestly", (await page.locator("#view-documents").innerText()).includes("files are not stored"));
+
+await page.goto(base + "/#/tasks", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+check("All tasks renders the Clio columns", (await page.locator("#view-tasks").innerText()).includes("Assigned by") && (await page.locator("#view-tasks").innerText()).includes("Time estimate"));
+await page.click('[data-task-scope="all"]');
+await page.waitForTimeout(300);
+await page.click('[data-task-done="t-2"]');
+await page.waitForTimeout(400);
+check("task completes and leaves Outstanding", !(await page.locator("#view-tasks").innerText()).includes("Call client re: support figures"));
+await page.click('[data-task-tab="completed"]');
+await page.waitForTimeout(300);
+check("completed task appears under Completed", (await page.locator("#view-tasks").innerText()).includes("Call client re: support figures"));
+
+await page.goto(base + "/#/time", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+check("Time & expenses ledger renders", await page.locator("#view-time").count() === 1);
+check("Time ledger shows per-matter totals", (await page.locator("#view-time").innerText()).includes("Per-matter totals"));
+await page.selectOption("#time-matter-filter", "m-0147");
+await page.waitForTimeout(300);
+check("Time matter filter narrows the ledger", (await page.locator("#view-time").innerText()).includes("Singh v. Maple Developments"));
+
+await page.goto(base + "/#/invoices", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+check("Invoices shows the bill-generation flow", (await page.locator("#view-invoices").innerText()).includes("Generate bills from your firm's billable activities"));
+check("Invoices shows collected $7,500 / outstanding $7,000", (await page.locator("#view-invoices").innerText()).includes("$7,500") && (await page.locator("#view-invoices").innerText()).includes("$7,000"));
+// Bill generation: Singh has $1,000 unbilled time + $250 expense = $1,250.
+await page.click('#view-invoices [data-action="open-flow"][data-flow="bill"]');
+await page.waitForTimeout(400);
+await page.selectOption('select[data-f="clientId"]', "c-singh");
+await page.waitForTimeout(300);
+check("bill step 1 shows 2 billable lines totalling $1,250", (await page.locator("#flow-overlay").innerText()).includes("$1,250"));
+await page.click("#flow-next");
+await page.waitForTimeout(300);
+await page.click("#flow-next");
+await page.waitForTimeout(300);
+check("bill review shows the $1,250 total", (await page.locator("#flow-overlay").innerText()).includes("$1,250"));
+await page.click("#flow-confirm");
+await page.waitForTimeout(500);
+check("draft invoice INV-2026-106 created for $1,250", (await page.locator("#view-invoices").innerText()).includes("INV-2026-106"));
+// Record payment on INV-2026-001 ($4,600 Sent) -> Paid; collected becomes $12,100.
+await page.click('[data-pay-invoice="inv-001"]');
+await page.waitForTimeout(400);
+await page.click("#flow-next");
+await page.waitForTimeout(300);
+await page.click("#flow-next");
+await page.waitForTimeout(300);
+await page.click("#flow-confirm");
+await page.waitForTimeout(500);
+check("INV-2026-001 now Paid", (await page.locator("#view-invoices").innerText()).includes("$12,100"));
+await page.goto(base + "/#/today", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+check("Today collected is now $12,100 after the payment", (await page.locator("#view-today").innerText()).includes("$12,100"));
+
+await page.goto(base + "/#/accounts", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+check("Accounts renders Operating + Trust", (await page.locator("#view-accounts").innerText()).includes("Operating account") && (await page.locator("#view-accounts").innerText()).includes("Trust account"));
+check("Accounts states trust is never revenue", (await page.locator("#view-accounts").innerText()).includes("Trust is never revenue"));
+await page.click('[data-acc-tab="trust"]');
+await page.waitForTimeout(300);
+check("Trust ledger shows M-0147 balance $3,000", (await page.locator("#view-accounts").innerText()).includes("$3,000"));
+await page.click('[data-acc-tab="reconciliation"]');
+await page.waitForTimeout(300);
+await page.click('[data-reconcile="pay-001"]');
+await page.waitForTimeout(300);
+check("reconciliation toggle marks a transaction reconciled", (await page.locator("#view-accounts").innerText()).includes("1 / 12"));
+
+await page.goto(base + "/#/docketing", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+check("Docketing renders the ON rule chart", (await page.locator("#view-docketing").innerText()).includes("Serve statement of defence"));
+check("Docketing carries the DEMO — not lawyer-verified badge", (await page.locator("#view-docketing").innerText()).includes("DEMO — not lawyer-verified"));
+await page.click('[data-dock-why-chart="on-defence"]');
+await page.waitForTimeout(300);
+check("Why panel shows the rule math", (await page.locator("#why-panel").innerText()).includes("Exclude the first day"));
+
+await page.goto(base + "/#/updates", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+check("Client updates shows real draft text (never —)", (await page.locator("#view-updates").innerText()).includes("Your case conference is scheduled"));
+
+await page.goto(base + "/#/reports", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+check("Reports renders all 12 report types", (await page.locator("#view-reports [data-report-type]").count()) === 12);
+check("Reports KPIs show collected $12,100 after the payment", (await page.locator("#view-reports").innerText()).includes("$12,100"));
+await page.click('[data-report-type="creditNotes"]');
+await page.waitForTimeout(300);
+check("Credit notes shows the honest empty state", (await page.locator("#view-reports").innerText()).includes("No credit notes yet"));
+await page.click('[data-report-type="trust"]');
+await page.waitForTimeout(300);
+check("Trust report shows axes with units", (await page.locator("#view-reports").innerText()).includes("Axis units"));
+
+// Create (+) menu now lists all eleven items in Clio order.
+await page.click("#create-btn");
+await page.waitForTimeout(300);
+check("Create menu lists all 11 items", (await page.locator(".create-dropdown button").count()) === 11
+  && (await page.locator(".create-dropdown button").last().innerText()) === "New bill");
+await page.click("#create-btn");
+await page.waitForTimeout(200);
+
+// Clerk gates: switch to the Law Clerk (u-nair).
+await page.selectOption("#profile-select", "u-nair");
+await page.waitForTimeout(400);
+await page.goto(base + "/#/invoices", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+await page.click('[data-writeoff-invoice="inv-004"]');
+await page.waitForTimeout(400);
+check("clerk write-off is blocked with Needs a lawyer", (await page.locator("#flow-overlay").innerText()).includes("Needs a lawyer"));
+await page.click("#flow-cancel");
+await page.waitForTimeout(300);
+await page.goto(base + "/#/time", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+await page.click('[data-entry-edit="te-0147-1"]');
+await page.waitForTimeout(400);
+check("clerk edit of another's entry is blocked with Needs a lawyer", (await page.locator("#flow-overlay").innerText()).includes("Needs a lawyer"));
+await page.click("#flow-cancel");
+await page.waitForTimeout(300);
+await page.selectOption("#profile-select", "u-tremblay");
+await page.waitForTimeout(400);
+
+// Header timer: start, then stop into the wizard prefilled.
+await page.click("#header-timer-btn");
+await page.waitForTimeout(1200);
+check("header timer runs and shows Stop timer", (await page.locator("#header-timer-btn").innerText()).includes("Stop timer"));
+await page.click("#header-timer-btn");
+await page.waitForTimeout(400);
+check("stopping the timer opens the wizard prefilled with 1 minute", await page.locator("#wiz-matter").count() === 1);
+await page.selectOption("#wiz-matter", "m-0147");
+await page.click("#wiz-next");
+await page.waitForTimeout(300);
+await page.fill("#wiz-item", "Timer entry check");
+await page.click("#wiz-next");
+await page.waitForTimeout(300);
+check("wizard step 3 shows the timed 1 minute", (await page.locator("#wiz-minutes").inputValue()) === "1");
+await page.click("#wiz-cancel");
+await page.waitForTimeout(300);
+
+// Matter detail: court section links to Legal Help; close/reopen works.
+await page.goto(base + "/#/today", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+await page.click('a[href="#/matter/m-0147"]');
+await page.waitForTimeout(400);
+check("matter detail court section links to Legal Help", await page.evaluate(() => [...document.querySelectorAll("#view-matter-detail a")].some((a) => a.href === "https://legal-help-app.vercel.app/" && a.target === "_blank")));
+await page.click('[data-matter-close="m-0147"]');
+await page.waitForTimeout(400);
+check("matter closes", (await page.locator("#view-matter-detail").innerText()).includes("Reopen matter"));
+await page.click('[data-matter-close="m-0147"]');
+await page.waitForTimeout(300);
+
+// Contacts: conflict checks tab.
+await page.goto(base + "/#/contacts", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+await page.click('[data-contacts-tab="conflicts"]');
+await page.waitForTimeout(300);
+await page.fill("#conflict-query", "Singh");
+await page.waitForTimeout(400);
+check("conflict search finds Singh", (await page.locator("#view-contacts").innerText()).includes("Harpreet Singh"));
 
 check("zero console errors", errors.length === 0, errors.join(" | ").slice(0, 500));
 

@@ -14,6 +14,8 @@ import {
   findOverlap, fmtCAD, fmtHours,
 } from "../finance.js";
 import { canDo, LAWYER_ONLY_ACTIONS, roleLabelKey, canEditEntry } from "../permissions.js";
+import { billableActivities, billTotalForLines, trustAlert, conflictSearch, allTransactions, REPORT_TYPES } from "../fin.js";
+import { cascadeRows } from "../rules.js";
 
 let pass = 0, fail = 0;
 function check(name, cond, extra = "") {
@@ -199,8 +201,9 @@ check("forecastRunway: no burn -> null", forecastRunway(1000, 0).expected === nu
 check("avgWeeklyFees: no billable -> 0", avgWeeklyFees([]) === 0);
 
 // ---- 8. Permissions ----
-check("lawyer-only actions are the four", LAWYER_ONLY_ACTIONS.length === 4
-  && ["approveReplenishment", "verifyCritical", "acceptRuleChange", "approveSuggestion"].every((a) => LAWYER_ONLY_ACTIONS.includes(a)));
+check("lawyer-only actions are the five (four from DocketCA + writeOff)",
+  LAWYER_ONLY_ACTIONS.length === 5
+  && ["approveReplenishment", "verifyCritical", "acceptRuleChange", "approveSuggestion", "writeOff"].every((a) => LAWYER_ONLY_ACTIONS.includes(a)));
 check("clerk blocked from lawyer-only actions", LAWYER_ONLY_ACTIONS.every((a) => canDo("Law Clerk", a) === false));
 check("lawyer can do lawyer-only actions", LAWYER_ONLY_ACTIONS.every((a) => canDo("Lawyer", a) === true));
 check("clerk can do working flows", canDo("Law Clerk", "addMatter") === true);
@@ -243,11 +246,11 @@ check("no Grow / Work upsell in the shell (code, comments stripped)", (() => {
   const strip = (s) => s.replace(/\/\/.*$/gm, "");
   return !/Grow|Online payments/.test(strip(appJs)) && !/Grow|Online payments/.test(strip(i18nJs));
 })());
-check("nav order is Clio order (Today, Matters, Contacts, Manage as built)",
+check("nav order is Clio order (Today, Calendar, Inbox, Matters, Contacts, Documents, Manage — all built)",
   (() => {
     const ids = [...appJs.matchAll(/\{ id: "(\w+)", key: "nav\w+", href: "#\/\w+", built: (true|false) \}/g)].map((m) => [m[1], m[2] === "true"]);
     const built = ids.filter(([, b]) => b).map(([id]) => id);
-    return JSON.stringify(built) === JSON.stringify(["today", "matters", "contacts", "manage"])
+    return JSON.stringify(built) === JSON.stringify(["today", "calendar", "inbox", "matters", "contacts", "documents", "manage"])
       && JSON.stringify(ids.map(([id]) => id)) === JSON.stringify(["today", "calendar", "inbox", "matters", "contacts", "documents", "manage"]);
   })());
 check("unbuilt nav items exist for Agent 2 (Calendar, Inbox, Documents)",
@@ -309,10 +312,10 @@ check("Create menu is in Clio order with New time entry first",
   && appJs.indexOf('"newEvent"') < appJs.indexOf('"newTask"')
   && appJs.indexOf('"newTask"') < appJs.indexOf('"newMatter"')
   && appJs.indexOf('"newNote"') < appJs.indexOf('"newBill"'));
-check("Create menu: only New time entry is built (no placeholders)", (() => {
+check("Create menu: all eleven items built (no placeholders)", (() => {
   const start = appJs.indexOf("const CREATE_ITEMS");
   const block = appJs.slice(start, appJs.indexOf("];", start));
-  return (block.match(/built: true/g) || []).length === 1 && block.includes('"newTimeEntry"');
+  return (block.match(/built: true/g) || []).length === 11 && (block.match(/built: false/g) || []).length === 0;
 })());
 check("Today has a prominent Log time action opening the same wizard",
   appJs.includes('class="primary-btn" data-action="open-time-wizard"'));
@@ -324,6 +327,83 @@ check("clerk can log time: no role gate on the wizard",
   appJs.includes("The clerk CAN log time") && !/canDo\([^)]*logTime/.test(appJs));
 check("wizard i18n keys present EN+FR",
   ["newTimeEntry", "logTime", "todaysLoggedTime", "stepMatter", "stepActivity", "stepTime", "stepReview", "activityRate", "matterRate", "customRate", "startTimer", "stopTimer", "nonBillableByArrangement"].every((k) => k in STRINGS.en && k in STRINGS.fr));
+
+// ---- 14. Phase 2 modules (fin.js) ----
+const finJs = fs.readFileSync(new URL("../fin.js", import.meta.url), "utf-8");
+check("bill generation: Singh (c-singh) has 2 billable lines (1,000 time + 250 expense) = 1,250",
+  (() => {
+    const lines = billableActivities(seed, "c-singh");
+    return lines.length === 2 && billTotalForLines(lines) === 1250;
+  })(), JSON.stringify(billableActivities(seed, "c-singh")));
+check("bill generation: Rossi has 2 billable lines (600 research + 45 courier) = 645",
+  billableActivities(seed, "c-rossi").length === 2 && billTotalForLines(billableActivities(seed, "c-rossi")) === 645);
+check("bill generation: Adeyemi (fixed fee) has no billable lines — time is $0 by arrangement",
+  billableActivities(seed, "c-adeyemi").length === 0);
+check("bill generation: Nguyen (contingency) has 2 billable lines (1,200 + 800) = 2,000",
+  billTotalForLines(billableActivities(seed, "c-nguyen")) === 2000);
+check("bill generation: firm-wide billable lines total 3,895 (1,250 + 645 + 2,000)",
+  ["c-singh", "c-adeyemi", "c-rossi", "c-nguyen"].reduce((a, c) => a + billTotalForLines(billableActivities(seed, c)), 0) === 3895);
+check("trust alerts: M-0147 40% used -> ok; M-0155 37.5% -> ok; M-0151 25% -> ok",
+  trustAlert(seed, "m-0147").level === "ok" && trustAlert(seed, "m-0155").level === "ok" && trustAlert(seed, "m-0151").level === "ok");
+check("trust alert: 75% used -> watch, 90% used -> urgent (synthetic)",
+  (() => {
+    const s = structuredClone(seed);
+    s.trustTx = [
+      { id: "x1", matterId: "m-0147", client: "c-singh", date: "2026-01-01", type: "Received", amount: 4000, note: "" },
+      { id: "x2", matterId: "m-0147", client: "c-singh", date: "2026-01-02", type: "Used", amount: 3000, note: "" },
+    ];
+    const w = trustAlert(s, "m-0147");
+    s.trustTx[1].amount = 3600;
+    const u = trustAlert(s, "m-0147");
+    return w.level === "watch" && w.usedPct === 75 && u.level === "urgent" && u.usedPct === 90;
+  })());
+check("trust alert: no trust -> none, never revenue",
+  trustAlert(seed, "m-0160").level === "none" && trustAlert(seed, "m-0160").balance === 0);
+check("conflict search: 'Singh' finds the contact and the matter",
+  (() => {
+    const r = conflictSearch(seed, "Singh");
+    return r.contacts.some((c) => c.name === "Harpreet Singh") && r.matters.some((m) => m.id === "m-0147");
+  })());
+check("conflict search: 'Maple' finds the company and the matter",
+  conflictSearch(seed, "Maple").contacts.some((c) => c.name === "Maple Developments Ltd.")
+  && conflictSearch(seed, "Maple").matters.some((m) => m.id === "m-0147"));
+check("conflict search: short query returns nothing", conflictSearch(seed, "S").contacts.length === 0);
+check("conflict search: no match returns empty", conflictSearch(seed, "Zzznope").contacts.length === 0 && conflictSearch(seed, "Zzznope").matters.length === 0);
+check("allTransactions: 3 payments + 6 trust + 2 expenses = 11 movements",
+  allTransactions(seed).length === 11);
+check("allTransactions: trust movements never counted as revenue (payments total 7,500 = collected)",
+  allTransactions(seed).filter((x) => x.kind === "payment").reduce((a, x) => a + x.amount, 0) === 7500);
+check("reports: Clio's 12 report types present", REPORT_TYPES.length === 12
+  && ["receivable", "billingHistory", "client", "creditNotes", "matterProductivity", "payment", "paymentsCollected", "productivity", "revenue", "tax", "timeEntries", "trust"].every((r) => REPORT_TYPES.includes(r)));
+check("fin.js renders all 15 module views", ["renderCalendar", "renderInbox", "renderDocuments", "renderTasks", "renderTime", "renderInvoices", "renderAccounts", "renderDocketing", "renderUpdates", "renderReports"].every((f) => finJs.includes(`export function ${f}`)));
+check("fin.js has the DocketCA + Legal Help links with exact hrefs + target=_blank",
+  finJs.includes('DOCKETCA_URL = "https://docketca.vercel.app"') && finJs.includes('LEGALHELP_URL = "https://legal-help-app.vercel.app"')
+  && finJs.includes('target="_blank"'));
+check("fin.js carries the DEMO notice on rule sets and dates",
+  finJs.includes("DEMO_NOTICE") && finJs.includes("demoRuleSets"));
+check("fin.js enforces the lawyer gates (approveReplenishment, verifyCritical, acceptRuleChange, approveSuggestion, writeOff)",
+  ["approveReplenishment", "verifyCritical", "acceptRuleChange", "approveSuggestion", "writeOff"].every((a) => finJs.includes(`gate(C, "${a}")`)));
+check("fin.js enforces owner-or-lawyer on entry edit/delete",
+  finJs.includes("canEditEntry(C.me().role, e.owner, C.state.currentUserId)"));
+check("fin.js trust copy states the hard rule (never revenue, never budget)",
+  finJs.includes("trustNeverRevenue") && i18nJs.includes("Trust is never revenue and never budget"));
+check("routes exist for every Phase 2 module in app.js",
+  ["calendar", "inbox", "documents", "tasks", "time", "invoices", "accounts", "docketing", "updates", "reports"].every((v) => appJs.includes(`parts[0] === "${v}"`)));
+check("header Start timer exists and stops into the wizard",
+  appJs.includes("header-timer-btn") && appJs.includes("stopHeaderTimer") && appJs.includes("openTimeWizard({ hours:"));
+check("Phase 2 i18n keys present EN+FR",
+  ["calMonth", "inboxPortals", "noClientPortals", "docRecents", "allTasks", "timeExpenses", "generateBills", "tabTrustRequests", "accountsExplainer", "trustNeverRevenue", "docketing", "clientUpdates", "reportCreditNotes", "noCreditNotes", "needsLawyer", "conflictChecks", "manageTags", "startTimerHeader"].every((k) => k in STRINGS.en && k in STRINGS.fr));
+check("cascade preview: moving M-0147's trigger +7 days moves its chart deadlines",
+  (() => {
+    const m = seed.matters.find((x) => x.id === "m-0147");
+    // cascadeRows reads deadline.dateISO (DocketCA shape); EasyLaw stores
+    // `date` — the UI normalizes at the call site, so the suite does too.
+    const dls = seed.deadlines.map((x) => ({ ...x, dateISO: x.dateISO || x.date }));
+    const { rows } = cascadeRows(dls, m.id, m.trigger, { date: "2026-12-20", time: m.trigger.time, event: m.trigger.event }, "ON", "en");
+    return rows.length === 4 && rows.every((r) => r.newDateISO > r.oldDateISO);
+  })());
+check("seed reconciliation still holds after Phase 2 (billed 14,500 / collected 7,500 / outstanding 7,000 / trust 7,000)",
+  firmTotals(seed).billed === 14500 && firmTotals(seed).collected === 7500 && firmTotals(seed).outstanding === 7000 && firmTotals(seed).trust.balance === 7000);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

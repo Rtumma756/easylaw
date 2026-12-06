@@ -11,7 +11,8 @@
 //   approveSuggestion    — "Nothing is billable until a lawyer approves it."
 //                          (Rejecting a suggestion is allowed — it makes
 //                          nothing billable.)
-export const LAWYER_ONLY_ACTIONS = ["approveReplenishment", "verifyCritical", "acceptRuleChange", "approveSuggestion"];
+//   writeOff             — writing off an invoice is lawyer-only (EasyLaw).
+export const LAWYER_ONLY_ACTIONS = ["approveReplenishment", "verifyCritical", "acceptRuleChange", "approveSuggestion", "writeOff"];
 
 export function canDo(role, action) {
   if (role === "Law Clerk" && LAWYER_ONLY_ACTIONS.includes(action)) return false;

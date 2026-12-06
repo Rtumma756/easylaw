@@ -70,6 +70,26 @@ await page.waitForTimeout(400);
 await overflow("Contacts");
 await clipped("Contacts");
 
+for (const [nav, name] of [
+  ["calendar", "Calendar"], ["inbox", "Inbox"], ["documents", "Documents"],
+]) {
+  await page.click(`[data-nav="${nav}"]`);
+  await page.waitForTimeout(400);
+  await overflow(name);
+  await clipped(name);
+}
+for (const [hash, name] of [
+  ["#/tasks", "Tasks"], ["#/time", "Time & expenses"], ["#/invoices", "Invoices"],
+  ["#/accounts", "Accounts"], ["#/docketing", "Docketing"], ["#/updates", "Client updates"],
+  ["#/reports", "Reports"],
+]) {
+  await page.goto(base + "/" + hash, { waitUntil: "networkidle" });
+  await page.waitForTimeout(400);
+  await overflow(name);
+  await clipped(name);
+}
+check("390px Reports: report tabs wrap without overflow", await page.evaluate(() => document.documentElement.scrollWidth) <= 390);
+
 await page.click('[data-nav="manage"]');
 await page.waitForTimeout(400);
 await overflow("Manage");

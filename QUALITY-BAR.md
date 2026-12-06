@@ -153,7 +153,85 @@ session; nothing was created, saved, sent, invited or paid there.
 - **Search from the header** finds matters, contacts and deadlines, and links
   into the right view.
 
-## Proven-good list (regression gate — Phase 1 scaffold, Dec 5, 2026)
+## Proven-good list (regression gate — Phase 2 modules, Dec 5, 2026)
+
+- **All 15 Phase 2 modules live** (Calendar, Inbox, Documents, All tasks,
+  Time & expenses, Invoices, Accounts, Docketing, Client updates, Reports,
+  Create (+) remaining ten items, Start timer, Users/roles enforcement,
+  Matters/Contacts create-edit, in-module connected-app links).
+  Suites: regression 175/175, DOM smoke 94/94, viewport-390 38/38.
+- **Calendar:** Month/Week/Day/List views; new event in Clio's field order
+  (Title, All day, Start/End, Event type, Matter, Calendar, Location,
+  Attendees, Description); calendars My, Firm, Tasks, Statute of
+  Limitations; reminders as badges (today / 1 / 3 / 7 days); court-date
+  entries link to Legal Help, deadline entries to DocketCA.
+- **Inbox:** six Clio tabs; Internal messages + Logs are real (audit
+  trail); Client portals shows "No client portals yet"; Emails / Text
+  messages show honest browser-only empty states.
+- **Documents:** sidebar Recents, Starred, Private, Firm, Contacts,
+  Matters, Trash, Settings; metadata-only records, labelled honestly;
+  star/trash/restore; matter filter.
+- **All tasks:** Outstanding/Completed tabs, My/All toggle, Clio columns,
+  3-step create in Clio's field order, complete/reopen.
+- **Time & expenses:** ledger with matter filter (All + each matter),
+  All/Time/Expense/Fixed-fee filters, per-matter totals, third wizard
+  entry point via `window.openTimeWizard`, entry edit/delete with the
+  owner-or-lawyer gate ("Needs a lawyer" block + audit entry), approve-as-
+  billable is lawyer-only, Manage categories.
+- **Invoices (bill generation):** "Generate bills from your firm's
+  billable activities", select clients, Bill for Matters/Clients toggle,
+  bill settings, "Show only clients with billable activities"; no invoice
+  until billable time/expenses exist. Singh: 2 lines $1,250; Rossi: 2
+  lines $645; Nguyen: 2 lines $2,000; firm-wide $3,895 — asserted in the
+  suite. Record payment updates Collected/Outstanding everywhere
+  (smoke: INV-2026-001 paid → collected $7,500 → $12,100); write-offs
+  lawyer-only and create credit notes. Drafts only — nothing ever sends.
+- **Accounts:** Accounts / Transactions / Reconciliation / Trust ledger
+  tabs; Operating + Trust demo accounts; reconciliation toggle per
+  transaction; trust ledger per matter with retainer forecast
+  (`forecastRunway`), 75%/90% alerts, draft replenishment request with
+  lawyer approval. Trust is NEVER revenue and NEVER budget — asserted.
+- **Docketing:** ON Rule 3.01 chart + BC/AB/FC demo sets, cascade preview
+  (accept moves the trigger and rebuilds chart deadlines from the engine),
+  Why panel with rule sentence + steps + verification history; every rule
+  set and date marked DEMO — not lawyer-verified; DocketCA links in the
+  module, every Why panel, matter deadline lists and calendar entries.
+- **Client updates:** drafts per matter in EN + FR with real preview text;
+  drafts only, nothing sends.
+- **Reports:** Clio's 12, computed from the shared ledger, one slice state
+  (lawyer / practice area / matter / period) updating charts and tables;
+  axes with units on every chart; Credit notes honest empty state.
+- **Create (+) — all eleven items** in Clio order, each opening its real
+  flow; New matter in Clio's field order with Client REQUIRED (Save
+  disabled until selected), 3-step; New expense → disbursement; Record
+  payment → payment flow; New note → matter note; New bill → bill
+  generation.
+- **Start timer (header):** running timer that becomes a time entry on
+  stop (wizard opens prefilled with the timed duration).
+- **Users/roles:** clerk blocked from approveReplenishment,
+  verifyCritical (critical dates only), acceptRuleChange,
+  approveSuggestion (approve-as-billable), writeOff — each with the
+  "Needs a lawyer — switch to the lawyer profile" block + audit entry.
+  Entry edit/delete owner-or-lawyer.
+- **Matters/Contacts create-edit:** Matters 3-step create + close/reopen;
+  Contacts New person/company, Conflict checks (name search across
+  matters/contacts), Manage tags. Matters tabs Matters/Clients/Leads/
+  Pending; Contacts tabs Contacts/Conflict checks.
+- **Connected apps (§15):** DocketCA links (Docketing module, Why panels,
+  matter deadline lists, calendar deadline entries) and Legal Help links
+  (matter court/hearing section, calendar court-date entries), exact hrefs,
+  `target="_blank"`, EN + FR.
+- Seed reconciliation unchanged: billed $14,500; collected $7,500;
+  outstanding $7,000; invoiced $14,500; trust $7,000 — asserted after
+  every Phase 2 change.
+- DOM smoke (headless Chromium): all Phase 2 flows end to end — bill
+  generation ($1,250 draft INV-2026-106), record payment (collected
+  $7,500 → $12,100), task complete, reconciliation toggle, Why panel,
+  clerk gates, header timer → wizard prefilled — zero console errors.
+- 390px sweep: every view, zero horizontal overflow, no clipped labels
+  (grid min-content blowout in Documents fixed with `min-width: 0`).
+
+## UAT checklist (skeleton — parent runs the live browser tap-through + phone test)
 
 - Seed reconciliation: firm billed $14,500; unbilled time $3,600; total work
   value $18,100; recorded hours 45; total hours 52 (incl. 7 non-billable);
@@ -216,16 +294,48 @@ session; nothing was created, saved, sent, invited or paid there.
 - [ ] EN/FR toggle translates the shell; profile switcher changes the
       greeting name.
 - [ ] Phone (390px): no overflow, no clipped labels on Today or Matters.
+- [ ] Calendar: Month/Week/Day/List switch; new event saves in Clio's field
+      order; reminder badges show; court-date entry links to Legal Help.
+- [ ] Inbox: all six tabs; Internal messages/Logs show real audit entries;
+      Client portals "No client portals yet".
+- [ ] Documents: sidebar filters work; new document record saves as
+      metadata only; star/trash/restore.
+- [ ] All tasks: 3-step create; complete moves a task to Completed.
+- [ ] Time & expenses: matter filter; edit/delete blocked for the clerk on
+      another's entry; approve-as-billable blocked for the clerk.
+- [ ] Invoices: bill generation for Singh produces a $1,250 draft;
+      record payment on INV-2026-001 moves Collected $7,500 → $12,100;
+      write-off blocked for the clerk.
+- [ ] Accounts: Trust ledger per matter; reconciliation toggle; draft
+      replenishment request needs lawyer approval.
+- [ ] Docketing: ON chart builds from a trigger; Why panel shows the rule
+      math; cascade preview moves dates on accept.
+- [ ] Client updates: draft preview shows real EN + FR text.
+- [ ] Reports: all 12 types; slice changes update charts/tables; axes
+      show units; Credit notes empty state.
+- [ ] Create (+): all 11 items open their real flows; New matter requires
+      a client before Save.
+- [ ] Start timer: start in the header, stop opens the wizard prefilled.
+- [ ] EN/FR toggle translates the Phase 2 modules; profile switcher
+      changes the greeting name and the gates.
+- [ ] Phone (390px): every module view, no overflow, no clipped labels.
 
 ## Open items
 
 - **Clio trial flows — user to sign into Clio and confirm no flow is
   missing; add any missing flow.** (Recorded as an open item, not a defect.)
-- Agent 2 builds: Calendar, Inbox, Documents, All tasks, Time & expenses
-  (incl. the ledger + matter filter + the third wizard entry point via
-  `window.openTimeWizard` + entry edit/delete with the owner-or-lawyer
-  gate), Invoices (bill generation), Accounts (incl. Trust ledger),
-  Docketing, Client updates, Reports, Users/roles enforcement in flows,
-  Create (+) menu remaining items (New event, New task, New matter,
-  New expense, New contact, Record payment, New invoice, New document,
-  New note, New bill — in that Clio order), Start timer.
+- **Phase 2 known gaps (honest scope, not defects):**
+  - 3-step flows use a step bar + fade animation; per-step background
+    images + sample strips from the standing rule are not implemented
+    (same as the scaffold wizard).
+  - Reports KPI cards show firm-wide figures; the slice updates the
+    charts, tables and utilization, not the KPI cards.
+  - Contact create has one email / one phone field; Clio's Add email /
+    Add phone / Add address repeat fields are not built.
+  - `cascadeRows` reads `deadline.dateISO` (DocketCA shape); EasyLaw
+    stores `date` — fin.js normalizes at the call site (see the
+    regression check); the engine itself is untouched.
+- Agent 3 verifies: all suites local + live, 390px sweep, fix defects,
+  final deploy, report with per-module evidence + reconciliation proof +
+  phone-test steps for the parent (parent runs the live browser
+  tap-through and the phone test — builders do not claim them).

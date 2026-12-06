@@ -13,12 +13,27 @@ import { matterFinance, firmTotals } from "./seed.js";
 import { fmtCAD, fmtHours, entryDollars, buildTimeEntry, findOverlap, RATES, CATEGORIES } from "./finance.js";
 import { fmtDateShort, iso, plainDue } from "./rules.js";
 import { STRINGS, tr } from "./i18n.js";
+import { renderCalendar, renderInbox, renderDocuments, renderTasks, renderTime, renderInvoices, renderAccounts, renderDocketing, renderUpdates, renderReports, flowHtml, wireFlow, openFlow, handleInline, conflictSearch, mod, DOCKETCA_URL, LEGALHELP_URL } from "./fin.js";
 
 const state = loadState();
 let lang = "en";
 let todayTab = "priorities"; // Today tabs: priorities | tasks | notifications
 let flash = ""; // one-shot confirmation message shown after a save
 let createMenuOpen = false;
+let headerTimerStart = null;
+let headerTimerInterval = null;
+function headerTimerElapsed() {
+  if (!headerTimerStart) return "";
+  const s = Math.floor((Date.now() - headerTimerStart) / 1000);
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+function stopHeaderTimer() {
+  if (!headerTimerStart) return;
+  const mins = Math.max(1, Math.round((Date.now() - headerTimerStart) / 60000));
+  headerTimerStart = null;
+  if (headerTimerInterval) { clearInterval(headerTimerInterval); headerTimerInterval = null; }
+  openTimeWizard({ hours: Math.floor(mins / 60), minutes: mins % 60 });
+}
 
 // ---- Time entry wizard (the core flow) ----
 // Matter → Activity → Time → Review. State lives module-side so the modal
@@ -35,8 +50,12 @@ function newWizard() {
     error: "", timerStart: null,
   };
 }
-function openTimeWizard() {
+function openTimeWizard(preset = null) {
   wizard = newWizard();
+  if (preset) {
+    if (preset.hours != null) wizard.hours = String(preset.hours);
+    if (preset.minutes != null) wizard.minutes = String(preset.minutes);
+  }
   wizardOpen = true;
   createMenuOpen = false;
   render();
@@ -80,10 +99,11 @@ function renderHeader() {
     <div class="brand"><span class="brand-mark">EL</span><span class="brand-name">${esc(t("appName"))}</span><span class="demo-badge">${esc(t("demoBadge"))}</span></div>
     <div class="header-search"><input id="search-box" type="search" placeholder="${esc(t("searchPlaceholder"))}" aria-label="${esc(t("searchPlaceholder"))}"></div>
     <div class="header-controls">
+      <button id="header-timer-btn" title="${esc(t("timerToEntry"))}">${headerTimerStart ? `${esc(t("stopTimerHeader"))} ${headerTimerElapsed()}` : esc(t("startTimerHeader"))}</button>
       <div class="create-menu">
         <button id="create-btn" aria-haspopup="true">+ ${esc(t("create"))}</button>
         ${createMenuOpen ? `<div class="create-dropdown">${CREATE_ITEMS.filter((i) => i.built).map((i) =>
-          `<button data-create="${i.id}" data-action="${i.action}">${esc(t(i.key))}</button>`).join("")}</div>` : ""}
+          `<button data-create="${i.id}" data-action="${i.action}" data-flow="${i.flow || ""}">${esc(t(i.key))}</button>`).join("")}</div>` : ""}
       </div>
       <label class="profile-switch"><span>${esc(t("profile"))}</span>
         <select id="profile-select" aria-label="${esc(t("switchProfile"))}">
@@ -99,18 +119,17 @@ function renderHeader() {
   <div class="demo-banner">${esc(t("demoBanner"))}</div>`;
 }
 
-// Nav in Clio's order (spec § "Clio map alignment"). Only built views are
-// rendered — Agent 2 flips `built` to true as it ships Calendar, Inbox,
-// Documents, and the Manage submenu (All tasks, Time & expenses, Invoices,
-// Accounts, Reports). Grow / Work / Online payments are deliberately
-// excluded (locked paid upsells in Clio) and must never appear here.
+// Nav in Clio's order (spec § "Clio map alignment"). All Phase 2 modules
+// are built: Calendar, Inbox, Documents and the Manage submenu views are
+// live. Grow / Work / Online payments are deliberately excluded (locked
+// paid upsells in Clio) and must never appear here.
 const NAV_ITEMS = [
   { id: "today", key: "navToday", href: "#/today", built: true },
-  { id: "calendar", key: "navCalendar", href: "#/calendar", built: false },
-  { id: "inbox", key: "navInbox", href: "#/inbox", built: false },
+  { id: "calendar", key: "navCalendar", href: "#/calendar", built: true },
+  { id: "inbox", key: "navInbox", href: "#/inbox", built: true },
   { id: "matters", key: "navMatters", href: "#/matters", built: true },
   { id: "contacts", key: "navContacts", href: "#/contacts", built: true },
-  { id: "documents", key: "navDocuments", href: "#/documents", built: false },
+  { id: "documents", key: "navDocuments", href: "#/documents", built: true },
   { id: "manage", key: "navManage", href: "#/manage", built: true },
 ];
 function renderNav(active) {
@@ -123,16 +142,16 @@ function renderNav(active) {
 // (The menu never lists an unbuilt item: no placeholders.)
 const CREATE_ITEMS = [
   { id: "newTimeEntry", key: "newTimeEntry", built: true, action: "open-time-wizard" },
-  { id: "newEvent", key: "newEvent", built: false },
-  { id: "newTask", key: "newTask", built: false },
-  { id: "newMatter", key: "newMatter", built: false },
-  { id: "newExpense", key: "newExpense", built: false },
-  { id: "newContact", key: "newContact", built: false },
-  { id: "recordPayment", key: "recordPayment", built: false },
-  { id: "newInvoice", key: "newInvoice", built: false },
-  { id: "newDocument", key: "newDocument", built: false },
-  { id: "newNote", key: "newNote", built: false },
-  { id: "newBill", key: "newBill", built: false },
+  { id: "newEvent", key: "newEvent", built: true, action: "open-flow", flow: "event" },
+  { id: "newTask", key: "newTask", built: true, action: "open-flow", flow: "task" },
+  { id: "newMatter", key: "newMatter", built: true, action: "open-flow", flow: "matter" },
+  { id: "newExpense", key: "newExpense", built: true, action: "open-flow", flow: "expense" },
+  { id: "newContact", key: "newContact", built: true, action: "open-flow", flow: "contact" },
+  { id: "recordPayment", key: "recordPayment", built: true, action: "open-flow", flow: "payment" },
+  { id: "newInvoice", key: "newInvoice", built: true, action: "open-flow", flow: "bill" },
+  { id: "newDocument", key: "newDocument", built: true, action: "open-flow", flow: "document" },
+  { id: "newNote", key: "newNote", built: true, action: "open-flow", flow: "note" },
+  { id: "newBill", key: "newBill", built: true, action: "open-flow", flow: "bill" },
 ];
 
 // ---- Wizard computation (single source of truth for live amount, review
@@ -270,7 +289,17 @@ function renderToday() {
 }
 
 function renderMatters() {
-  const rows = state.matters.map((m) => {
+  const tab = mod.matterTab;
+  let list = state.matters;
+  if (tab === "leads" || tab === "pending") list = state.matters.filter((m) => m.status === "Pending");
+  if (tab === "clients") {
+    const clients = state.contacts.filter((c) => c.role === "Client");
+    return `<section class="view" id="view-matters"><div class="view-head"><h1>${esc(t("matters"))}</h1>
+      <button class="primary-btn" data-action="open-flow" data-flow="matter">${esc(t("newMatter"))}</button></div>
+      <div class="today-tabs">${[["matters", "matters"], ["clients", "clientsTab"], ["leads", "leads"], ["pending", "pendingTab"]].map(([id, key]) => `<button data-matter-tab="${id}" class="${tab === id ? "active" : ""}">${esc(t(key))}</button>`).join("")}</div>
+      <div class="cards-grid">${clients.map((c) => `<div class="card contact-card"><h2>${esc(c.name)}</h2><p class="muted">${esc(c.email)} · ${esc(c.phone)}</p><p>${c.matterIds.map((id) => { const m = matterById(id); return m ? `<a href="#/matter/${m.id}">${esc(m.number)}</a>` : ""; }).join(", ")}</p></div>`).join("")}</div></section>`;
+  }
+  const rows = list.map((m) => {
     const mf = matterFinance(state, m);
     const pct = mf.budget > 0 ? `${mf.pct}%` : "—";
     return `<tr>
@@ -286,12 +315,14 @@ function renderMatters() {
   }).join("");
   return `
   <section class="view" id="view-matters">
-    <h1>${esc(t("matters"))}</h1>
-    <div class="card table-wrap"><table class="data-table"><thead><tr>
+    <div class="view-head"><h1>${esc(t("matters"))}</h1>
+      <button class="primary-btn" data-action="open-flow" data-flow="matter">${esc(t("newMatter"))}</button></div>
+    <div class="today-tabs">${[["matters", "matters"], ["clients", "clientsTab"], ["leads", "leads"], ["pending", "pendingTab"]].map(([id, key]) => `<button data-matter-tab="${id}" class="${tab === id ? "active" : ""}">${esc(t(key))}</button>`).join("")}</div>
+    ${list.length ? `<div class="card table-wrap"><table class="data-table"><thead><tr>
       <th>${esc(t("matterNumber"))}</th><th>${esc(t("matter"))}</th><th>${esc(t("client"))}</th>
       <th>${esc(t("practiceArea"))}</th><th>${esc(t("status"))}</th><th>${esc(t("budget"))}</th>
       <th>${esc(t("billed"))}</th><th>${esc(t("remaining"))}</th>
-    </tr></thead><tbody>${rows}</tbody></table></div>
+    </tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="muted">${esc(t("noItems"))}</p>`}
   </section>`;
 }
 
@@ -309,6 +340,11 @@ function renderMatterDetail(id) {
     <p><a href="#/matters">← ${esc(t("backToMatters"))}</a></p>
     <h1>${esc(m.name)}</h1>
     <p class="muted">${esc(m.number)} · ${esc(t(statusKey(m.status)))} · ${esc(t(areaKey(m.practiceArea)))}</p>
+    <p><button data-matter-close="${m.id}">${esc(t(m.status === "Closed" ? "reopenMatter" : "closeMatter"))}</button></p>
+    <div class="card"><h2>${esc(t("courtHearing"))}</h2>
+      <p class="muted">${esc(m.court)} · ${esc(m.trigger.event)} — ${fmtDateShort(new Date(m.trigger.date + "T12:00:00"), lang)}</p>
+      <p><a href="https://legal-help-app.vercel.app" target="_blank" rel="noopener">${esc(t("openInLegalHelp"))}</a></p>
+    </div>
     <div class="card"><dl class="facts">
       <dt>${esc(t("client"))}</dt><dd>${esc(c.name)}</dd>
       <dt>${esc(t("responsible"))}</dt><dd>${esc(userById(m.responsible).name)}</dd>
@@ -341,10 +377,15 @@ function renderMatterDetail(id) {
     <div class="two-col">
       <div class="card"><h2>${esc(t("deadlines"))}</h2>
         <ul class="clean-list">${dl.map((x) => `<li>${esc(lang === "fr" && x.titleFr ? x.titleFr : x.title)}<span class="muted"> · ${plainDue(new Date(x.date + "T12:00:00"), new Date(), lang)}</span></li>`).join("") || `<li class="muted">${esc(t("noItems"))}</li>`}</ul>
+        <p><a href="https://docketca.vercel.app" target="_blank" rel="noopener">${esc(t("openInDocketcaMatter"))}</a></p>
       </div>
       <div class="card"><h2>${esc(t("tasks"))}</h2>
         <ul class="clean-list">${tk.map((x) => `<li>${esc(x.title)}<span class="muted"> · ${esc(t(statusKey(x.status)))} · ${esc(t("due"))} ${fmtDateShort(new Date(x.dueDate + "T12:00:00"), lang)}</span></li>`).join("") || `<li class="muted">${esc(t("noItems"))}</li>`}</ul>
       </div>
+    </div>
+    <div class="card"><h2>${esc(t("matterNotes"))}</h2>
+      <p><button data-action="open-flow" data-flow="note" data-matter="${m.id}">${esc(t("newNote"))}</button></p>
+      <ul class="clean-list">${(state.notes || []).filter((n) => n.matterId === m.id).map((n) => `<li>${esc(n.text)}<span class="muted"> · ${esc(n.date)} · ${esc(userById(n.by).name)}</span></li>`).join("") || `<li class="muted">${esc(t("noItems"))}</li>`}</ul>
     </div>
     <div class="two-col">
       <div class="card"><h2>${esc(t("documents"))}</h2>
@@ -359,11 +400,23 @@ function renderMatterDetail(id) {
 }
 
 function renderContacts() {
+  const tab = mod.contactsTab;
+  const tabBar = `<div class="today-tabs"><button data-contacts-tab="contacts" class="${tab === "contacts" ? "active" : ""}">${esc(t("contacts"))}</button><button data-contacts-tab="conflicts" class="${tab === "conflicts" ? "active" : ""}">${esc(t("conflictChecks"))}</button></div>`;
+  if (tab === "conflicts") {
+    const q = mod.conflictQ || "";
+    const res = q.trim().length >= 2 ? conflictSearch(state, q) : { contacts: [], matters: [] };
+    return `<section class="view" id="view-contacts"><div class="view-head"><h1>${esc(t("contacts"))}</h1></div>${tabBar}
+    <div class="card"><h2>${esc(t("conflictChecks"))}</h2><p class="muted">${esc(t("conflictSearch"))}</p>
+      <label class="field">${esc(t("name"))}<input id="conflict-query" type="search" value="${esc(q)}" placeholder="${esc(t("conflictSearch"))}"></label>
+      ${q.trim().length >= 2 ? (res.contacts.length || res.matters.length
+        ? `<h3>${esc(t("conflictResults"))}</h3><ul class="clean-list">${res.contacts.map((c) => `<li>${esc(c.name)}<span class="muted"> · ${esc(c.email)}</span></li>`).join("")}${res.matters.map((m) => `<li><a href="#/matter/${m.id}">${esc(m.number)} — ${esc(m.name)}</a></li>`).join("")}</ul>`
+        : `<p class="muted">${esc(t("noConflicts"))}</p>`) : ""}</div></section>`;
+  }
   const cards = state.contacts.map((c) => {
     const linked = c.matterIds.map((id) => matterById(id)).filter(Boolean);
     return `<div class="card contact-card">
       <h2>${esc(c.name)}</h2>
-      <p class="muted">${esc(t(c.kind === "Company" ? "company" : "person"))} · ${esc(t(c.role === "Client" ? "client" : c.role === "Opposing counsel" ? "opposingCounsel" : "other"))}</p>
+      <p class="muted">${esc(t(c.kind === "Company" ? "company" : "person"))} · ${esc(t(c.role === "Client" ? "client" : c.role === "Opposing counsel" ? "opposingCounsel" : "other"))}${c.tags && c.tags.length ? ` · ${esc(c.tags.join(", "))}` : ""}</p>
       <dl class="facts">
         <dt>${esc(t("email"))}</dt><dd>${esc(c.email)}</dd>
         <dt>${esc(t("phone"))}</dt><dd>${esc(c.phone)}</dd>
@@ -371,7 +424,9 @@ function renderContacts() {
       </dl>
     </div>`;
   }).join("");
-  return `<section class="view" id="view-contacts"><h1>${esc(t("contacts"))}</h1><div class="cards-grid">${cards}</div></section>`;
+  return `<section class="view" id="view-contacts"><div class="view-head"><h1>${esc(t("contacts"))}</h1>
+    <span><button data-action="open-flow" data-flow="contact">${esc(t("newContact"))}</button> <button data-action="open-flow" data-flow="tags">${esc(t("manageTags"))}</button></span></div>${tabBar}
+    <div class="cards-grid">${cards}</div></section>`;
 }
 
 function renderManage() {
@@ -386,6 +441,17 @@ function renderManage() {
     <div class="card"><h2>${esc(t("language"))}</h2>
       <p><button id="set-lang-en" class="${lang === "en" ? "active" : ""}">English</button>
       <button id="set-lang-fr" class="${lang === "fr" ? "active" : ""}">Français</button></p>
+    </div>
+    <div class="card"><h2>${esc(t("manageLinks"))}</h2>
+      <ul class="clean-list">
+        <li><a href="#/tasks">${esc(t("allTasks"))}</a></li>
+        <li><a href="#/time">${esc(t("timeExpenses"))}</a></li>
+        <li><a href="#/invoices">${esc(t("invoices"))}</a></li>
+        <li><a href="#/accounts">${esc(t("accounts"))}</a></li>
+        <li><a href="#/docketing">${esc(t("docketing"))}</a></li>
+        <li><a href="#/updates">${esc(t("clientUpdates"))}</a></li>
+        <li><a href="#/reports">${esc(t("reports"))}</a></li>
+      </ul>
     </div>
     <div class="card" id="connected-apps"><h2>${esc(t("connectedApps"))}</h2>
       <p class="muted">${esc(t("connectedAppsIntro"))}</p>
@@ -642,17 +708,43 @@ function route() {
   const hash = location.hash || "#/today";
   const parts = hash.replace(/^#\//, "").split("/");
   if (parts[0] === "today") return { view: "today" };
+  if (parts[0] === "calendar") return { view: "calendar" };
+  if (parts[0] === "inbox") return { view: "inbox" };
   if (parts[0] === "matters") return { view: "matters" };
   if (parts[0] === "matter" && parts[1]) return { view: "matter", id: parts[1] };
   if (parts[0] === "contacts") return { view: "contacts" };
+  if (parts[0] === "documents") return { view: "documents" };
+  if (parts[0] === "tasks") return { view: "tasks" };
+  if (parts[0] === "time") return { view: "time" };
+  if (parts[0] === "invoices") return { view: "invoices" };
+  if (parts[0] === "accounts") return { view: "accounts" };
+  if (parts[0] === "docketing") return { view: "docketing" };
+  if (parts[0] === "updates") return { view: "updates" };
+  if (parts[0] === "reports") return { view: "reports" };
   if (parts[0] === "manage") return { view: "manage" };
   if (parts[0] === "search") return { view: "search", q: decodeURIComponent(parts[1] || "") };
   return { view: "today" };
 }
 
+// Context handed to the Phase 2 modules (fin.js): everything they need,
+// nothing they shouldn't touch directly.
+function buildCtx() {
+  return {
+    state, lang, t, esc, matterById, contactById, userById,
+    save: () => saveState(state),
+    render, setFlash: (msg) => { flash = msg; setTimeout(() => { flash = ""; render(); }, 3000); },
+    openTimeWizard, todayISO, fmtTime, areaKey, roleKey, statusKey, feeKey,
+    fmtDateShort: (d, l) => fmtDateShort(d, l || lang),
+    me: () => userById(state.currentUserId),
+    statCard,
+  };
+}
+
 function render() {
   const r = route();
-  const active = r.view === "matter" ? "matters" : r.view === "search" ? "today" : r.view;
+  const manageViews = ["tasks", "time", "invoices", "accounts", "docketing", "updates", "reports"];
+  const active = r.view === "matter" ? "matters" : r.view === "search" ? "today" : manageViews.includes(r.view) ? "manage" : r.view;
+  const C = buildCtx();
   let body = "";
   if (r.view === "today") body = renderToday();
   else if (r.view === "matters") body = renderMatters();
@@ -660,8 +752,19 @@ function render() {
   else if (r.view === "contacts") body = renderContacts();
   else if (r.view === "manage") body = renderManage();
   else if (r.view === "search") body = renderSearch(r.q);
+  else if (r.view === "calendar") body = renderCalendar(C);
+  else if (r.view === "inbox") body = renderInbox(C);
+  else if (r.view === "documents") body = renderDocuments(C);
+  else if (r.view === "tasks") body = renderTasks(C);
+  else if (r.view === "time") body = renderTime(C);
+  else if (r.view === "invoices") body = renderInvoices(C);
+  else if (r.view === "accounts") body = renderAccounts(C);
+  else if (r.view === "docketing") body = renderDocketing(C);
+  else if (r.view === "updates") body = renderUpdates(C);
+  else if (r.view === "reports") body = renderReports(C);
   $("#app").innerHTML = renderHeader() + renderNav(active) + `<main>${body}</main>`
     + (wizardOpen ? renderWizard() : "")
+    + flowHtml(C)
     + (flash ? `<div class="flash" role="status">${esc(flash)}</div>` : "");
   document.documentElement.lang = lang;
   const box = $("#search-box");
@@ -679,11 +782,55 @@ function render() {
   $("#lang-fr").addEventListener("click", () => setLang("fr"));
   const sle = $("#set-lang-en"); if (sle) sle.addEventListener("click", () => setLang("en"));
   const slf = $("#set-lang-fr"); if (slf) slf.addEventListener("click", () => setLang("fr"));
+  const htb = $("#header-timer-btn");
+  if (htb) htb.addEventListener("click", () => {
+    if (headerTimerStart) { stopHeaderTimer(); return; }
+    headerTimerStart = Date.now();
+    render();
+    headerTimerInterval = setInterval(() => {
+      const el = document.getElementById("header-timer-btn");
+      if (!el || !headerTimerStart) { clearInterval(headerTimerInterval); headerTimerInterval = null; return; }
+      el.textContent = `${tr(lang, "stopTimerHeader")} ${headerTimerElapsed()}`;
+    }, 1000);
+  });
   const cb = $("#create-btn");
   if (cb) cb.addEventListener("click", () => { createMenuOpen = !createMenuOpen; render(); });
   document.querySelectorAll('[data-action="open-time-wizard"]').forEach((b) =>
     b.addEventListener("click", () => openTimeWizard()));
+  document.querySelectorAll('[data-action="open-flow"]').forEach((b) =>
+    b.addEventListener("click", () => {
+      createMenuOpen = false;
+      openFlow(b.dataset.flow, b.dataset.matter ? { matterId: b.dataset.matter } : {});
+      render();
+    }));
+  // Inline module actions (tabs, toggles, gates, verify, reconcile…).
+  document.querySelectorAll("[data-cal-view], [data-cal-prev], [data-cal-next], [data-cal-today], [data-cal-filter], [data-inbox-tab], [data-doc-side], [data-doc-star], [data-doc-trash], [data-task-tab], [data-task-scope], [data-task-done], [data-task-reopen], [data-time-filter], [data-inv-tab], [data-acc-tab], [data-report-type], [data-reconcile], [data-pay-invoice], [data-writeoff-invoice], [data-approve-replenish], [data-entry-approve], [data-entry-edit], [data-entry-delete], [data-expense-delete], [data-deadline-verify], [data-dock-why], [data-dock-why-chart], [data-dock-cascade], [data-dock-cancel-cascade], [data-dock-accept-cascade], [data-update-edit]").forEach((el) =>
+    el.addEventListener("click", (e) => { e.preventDefault(); handleInline(C, el); }));
+  document.querySelectorAll("[data-matter-tab]").forEach((b) =>
+    b.addEventListener("click", () => { mod.matterTab = b.dataset.matterTab; render(); }));
+  document.querySelectorAll("[data-contacts-tab]").forEach((b) =>
+    b.addEventListener("click", () => { mod.contactsTab = b.dataset.contactsTab; render(); }));
+  document.querySelectorAll("[data-matter-close]").forEach((b) =>
+    b.addEventListener("click", () => { handleInline(C, b); }));
+  const bindSelect = (id, fn) => { const el = $(id); if (el) el.addEventListener("change", (e) => fn(e.target.value)); };
+  bindSelect("#doc-matter-filter", (v) => { mod.docMatter = v; render(); });
+  bindSelect("#time-matter-filter", (v) => { mod.timeMatter = v; render(); });
+  bindSelect("#acc-matter", (v) => { mod.accMatter = v; render(); });
+  bindSelect("#dock-matter", (v) => { mod.dockMatter = v; mod.dockWhy = null; render(); });
+  bindSelect("#dock-jur", (v) => { mod.dockJur = v; render(); });
+  bindSelect("#upd-matter", (v) => { mod.updMatter = v; render(); });
+  bindSelect("#slice-lawyer", (v) => { mod.slice.lawyer = v; render(); });
+  bindSelect("#slice-area", (v) => { mod.slice.area = v; render(); });
+  bindSelect("#slice-matter", (v) => { mod.slice.matter = v; render(); });
+  bindSelect("#slice-period", (v) => { mod.slice.period = Number(v); render(); });
+  const dq = $("#doc-query");
+  if (dq) dq.addEventListener("input", () => { mod.docQuery = dq.value; });
+  const cq = $("#conflict-query");
+  if (cq) cq.addEventListener("input", () => { mod.conflictQ = cq.value; render(); });
+  const dt = $("#dock-trigger");
+  if (dt) dt.addEventListener("change", () => { mod.dockTriggerDate = dt.value; render(); });
   if (wizardOpen) wireWizard();
+  wireFlow(C);
 }
 
 window.addEventListener("hashchange", render);

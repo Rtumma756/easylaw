@@ -17,7 +17,7 @@ check("home returns 200", home.status === 200, `got ${home.status}`);
 check('home contains "EasyLaw"', home.text.includes("EasyLaw"));
 check('home loads app.js', home.text.includes('src="app.js"'));
 check('home loads styles.css', home.text.includes('href="styles.css"'));
-for (const f of ["/rules.js", "/finance.js", "/permissions.js", "/seed.js", "/store.js", "/i18n.js", "/app.js", "/styles.css"]) {
+for (const f of ["/rules.js", "/finance.js", "/permissions.js", "/seed.js", "/store.js", "/i18n.js", "/app.js", "/fin.js", "/styles.css"]) {
   const r = await get(f);
   check(`${f} returns 200 (${r.text.length} bytes)`, r.status === 200 && r.text.length > 500, `got ${r.status}`);
 }
@@ -43,6 +43,14 @@ const rules = (await get("/rules.js")).text;
 check("rules.js served contains Rule 3.01", rules.includes("3.01"));
 check("app.js served contains the time wizard", appJs.includes("openTimeWizard") && appJs.includes("wizardComputed"));
 check("app.js served contains the Create menu", appJs.includes("CREATE_ITEMS") && appJs.includes("newTimeEntry"));
+check("app.js served contains all eleven Create items", ["newEvent", "newTask", "newMatter", "newExpense", "newContact", "recordPayment", "newInvoice", "newDocument", "newNote", "newBill"].every((k) => appJs.includes(`"${k}"`)));
+check("app.js served contains the header Start timer", appJs.includes("header-timer-btn") && appJs.includes("stopHeaderTimer"));
+const finJs = (await get("/fin.js")).text;
+check("fin.js served contains all module renderers", ["renderCalendar", "renderInbox", "renderDocuments", "renderTasks", "renderTime", "renderInvoices", "renderAccounts", "renderDocketing", "renderUpdates", "renderReports"].every((f) => finJs.includes(f)));
+check("fin.js served contains the bill-generation + trust helpers", finJs.includes("billableActivities") && finJs.includes("trustAlert"));
+check("fin.js served contains the DocketCA + Legal Help links", finJs.includes("https://docketca.vercel.app") && finJs.includes("https://legal-help-app.vercel.app"));
+check("fin.js served contains the DEMO notice", finJs.includes("DEMO — not lawyer-verified"));
+check("fin.js served is under the 90KB upload cap", finJs.length < 90 * 1024, `${finJs.length} bytes`);
 check("app.js served contains the Log time action", appJs.includes("logTime") && appJs.includes("todaysLoggedTime"));
 check("seed.js served contains matter hourlyRate values", seed.includes("hourlyRate") && seed.includes("350"));
 check("finance.js served contains the rate-option engine", (await get("/finance.js")).text.includes("rateSource"));
