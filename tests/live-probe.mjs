@@ -90,7 +90,7 @@ check("styles.css served wraps long tokens in .facts dd (contact emails)",
 check("fin.js served aggregates trust when the filter is All (no first-matter fall-back)",
   finJs.includes('mod.accMatter === "All"') && finJs.includes("retainerSummary(C.state.trustTx)"));
 check("fin.js served keeps the forecast value to weeks only with the date in the sub line",
-  finJs.includes('${fc.expected.weeks} ${C.t("weeks")}`') && finJs.includes('C.t("depletes")'));
+  finJs.includes('fc.expected.weeks === 1 ? C.t("week") : C.t("weeks")') && finJs.includes('C.t("depletes")'));
 check("fin.js served maps the address add-button to the addAddress key (old computed key gone)",
   finJs.includes('addresses: "addAddress"') && !finJs.includes('key.slice(1, -1)'));
 const financeJs = (await get("/finance.js")).text;
