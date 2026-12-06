@@ -218,7 +218,7 @@ export function summarizeBI(matters, finance, slice = {}, users = []) {
   const days = slice.periodDays || 365;
   const cutoff = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
   const rows = [];
-  let collected = 0, invoiced = 0, unbilled = 0, billableHours = 0, totalHours = 0, internalCost = 0;
+  let collected = 0, invoiced = 0, unbilled = 0, billableHours = 0, recordedHours = 0, totalHours = 0, internalCost = 0;
   const byClient = {}, byLawyer = {}, byArea = {}, byCat = {};
   const bump = (map, key, dollars, hours) => {
     if (!map[key]) map[key] = { dollars: 0, hours: 0 };
@@ -245,6 +245,9 @@ export function summarizeBI(matters, finance, slice = {}, users = []) {
       mHours += e.hours;
       mCost += cost;
       if (e.status === "Billable") billableHours += e.hours;
+      // Recorded hours = billed + unbilled hours; non-billable excluded
+      // (spec: "Hours recorded = billed hours + unbilled hours").
+      if (e.status !== "Non-billable") recordedHours += e.hours;
       totalHours += e.hours;
       internalCost += cost;
       collected += entryBilling(e) === "Paid" ? d : 0;
@@ -257,6 +260,9 @@ export function summarizeBI(matters, finance, slice = {}, users = []) {
     }
     rows.push({ matter: m, billed: mBilled, collected: mCollected, unbilled: mUnbilled, hours: mHours, cost: mCost, remaining: fin.budget - fullBilled, pct: fin.budget > 0 ? Math.round((fullBilled / fin.budget) * 100) : 0, budget: fin.budget, trust: fin.trust });
   }
-  const utilization = totalHours > 0 ? Math.round((billableHours / totalHours) * 100) : 0;
-  return { rows, collected, invoiced, outstanding: invoiced, unbilled, utilization, billableHours, totalHours, internalCost, profit: collected - internalCost, byClient, byLawyer, byArea, byCat };
+  // Utilization = recorded hours / total hours (spec seed table: 45/52 =
+  // 87%). Billable-only over total would give 33/52 = 63% and disagree
+  // with Today and the spec — the old definition, fixed here.
+  const utilization = totalHours > 0 ? Math.round((recordedHours / totalHours) * 100) : 0;
+  return { rows, collected, invoiced, outstanding: invoiced, unbilled, utilization, billableHours, recordedHours, totalHours, internalCost, profit: collected - internalCost, byClient, byLawyer, byArea, byCat };
 }

@@ -17,7 +17,7 @@ check("home returns 200", home.status === 200, `got ${home.status}`);
 check('home contains "EasyLaw"', home.text.includes("EasyLaw"));
 check('home loads app.js', home.text.includes('src="app.js"'));
 check('home loads styles.css', home.text.includes('href="styles.css"'));
-for (const f of ["/rules.js", "/finance.js", "/permissions.js", "/seed.js", "/store.js", "/i18n.js", "/app.js", "/fin.js", "/styles.css"]) {
+for (const f of ["/rules.js", "/finance.js", "/permissions.js", "/seed.js", "/store.js", "/i18n.js", "/app.js", "/fin.js", "/reports.js", "/stepart.js", "/styles.css"]) {
   const r = await get(f);
   check(`${f} returns 200 (${r.text.length} bytes)`, r.status === 200 && r.text.length > 500, `got ${r.status}`);
 }
@@ -51,6 +51,15 @@ check("fin.js served contains the bill-generation + trust helpers", finJs.includ
 check("fin.js served contains the DocketCA + Legal Help links", finJs.includes("https://docketca.vercel.app") && finJs.includes("https://legal-help-app.vercel.app"));
 check("fin.js served contains the DEMO notice", finJs.includes("DEMO_NOTICE") && finJs.includes("demoRuleSets"));
 check("fin.js served is under the 90KB upload cap", finJs.length < 90 * 1024, `${finJs.length} bytes`);
+const reportsJs = (await get("/reports.js")).text;
+check("reports.js served contains the sliced-KPI aggregation", reportsJs.includes("reportData") && reportsJs.includes("reportState") && reportsJs.includes("bi.collected") && reportsJs.includes("bi.trust"));
+check("reports.js served is under the 90KB upload cap", reportsJs.length < 90 * 1024, `${reportsJs.length} bytes`);
+const stepartJs = (await get("/stepart.js")).text;
+check("stepart.js served contains the step-art + sample-strip helper", stepartJs.includes("stepArtHtml") && stepartJs.includes("step-art") && stepartJs.includes("sample-strip"));
+check("stepart.js served is under the 90KB upload cap", stepartJs.length < 90 * 1024, `${stepartJs.length} bytes`);
+check("fin.js served contains the repeatable contact fields", finJs.includes("data-f-list") && finJs.includes("data-add-field"));
+check("i18n.js served contains the Add email / Add phone / Add address keys", i18nPre.includes("addEmail") && i18nPre.includes("addPhone") && i18nPre.includes("addAddress"));
+check("styles.css served contains the step-art styles", (await get("/styles.css")).text.includes(".step-art") && (await get("/styles.css")).text.includes("@keyframes floaty"));
 check("app.js served contains the Log time action", appJs.includes("logTime") && appJs.includes("todaysLoggedTime"));
 check("seed.js served contains matter hourlyRate values", seed.includes("hourlyRate") && seed.includes("350"));
 check("finance.js served contains the rate-option engine", (await get("/finance.js")).text.includes("rateSource"));

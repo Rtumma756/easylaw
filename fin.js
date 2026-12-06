@@ -2,10 +2,12 @@
 // Every view here renders from the one shared ledger (seed.js matterFinance
 // / firmTotals over finance.js). Trust is NEVER revenue and NEVER budget.
 // Nothing here sends, spends, or stores files: drafts only, metadata only.
-import { fmtCAD, fmtHours, entryDollars, entryBilling, RATES, CATEGORIES, forecastRunway, avgWeeklyFees, retainerSummary, summarizeBI, summarizeFinance } from "./finance.js";
+import { fmtCAD, fmtHours, entryDollars, entryBilling, CATEGORIES, forecastRunway, avgWeeklyFees, retainerSummary } from "./finance.js";
 import { buildChart, cascadeRows, RULE_SETS, DEMO_NOTICE, iso, parseISO, addCalDays, fmtDateShort, plainDue } from "./rules.js";
 import { matterFinance, firmTotals } from "./seed.js";
 import { canDo, canEditEntry } from "./permissions.js";
+import { stepArtHtml } from "./stepart.js";
+import { setReportType } from "./reports.js";
 
 export const DOCKETCA_URL = "https://docketca.vercel.app";
 export const LEGALHELP_URL = "https://legal-help-app.vercel.app";
@@ -23,7 +25,6 @@ export const mod = {
   accTab: "accounts", accMatter: "m-0147",
   dockMatter: "m-0147", dockJur: "ON", dockTriggerDate: "", dockWhy: null, dockCascade: null,
   updMatter: "m-0147",
-  report: "revenue", slice: { lawyer: "All", area: "All", matter: "All", period: 365 },
   contactsTab: "contacts", conflictQ: "",
   matterTab: "matters", matterStatus: "All",
   timer: null,
@@ -423,74 +424,10 @@ export function renderUpdates(C) {
 }
 
 // ================= REPORTS =================
-export const REPORT_TYPES = ["receivable", "billingHistory", "client", "creditNotes", "matterProductivity", "payment", "paymentsCollected", "productivity", "revenue", "tax", "timeEntries", "trust"];
-export function reportData(C) {
-  const f = firmTotals(C.state);
-  const fin = {};
-  for (const m of C.state.matters) fin[m.id] = matterFinance(C.state, m);
-  const bi = summarizeBI(C.state.matters, fin, { lawyer: mod.slice.lawyer, practiceArea: mod.slice.area, matterId: mod.slice.matter, periodDays: mod.slice.period }, C.state.users);
-  // One collected figure everywhere: invoice-based (firmTotals /
-  // matterFinance), never the entry-level Paid sum — fixed-fee invoices
-  // have no time entries and would be missed otherwise.
-  bi.collected = f.collected; bi.outstanding = f.outstanding;
-  for (const r of bi.rows) { r.collected = fin[r.matter.id].collected; r.outstanding = fin[r.matter.id].outstanding; }
-  return { f, fin, bi };
-}
-function barChart(C, title, rows, unit) {
-  const max = Math.max(1, ...rows.map((r) => r.value));
-  return `<div class="card"><h2>${C.esc(title)}</h2><p class="muted">${C.esc(C.t("axisUnits"))}: ${C.esc(unit)}</p>
-  ${rows.map((r) => `<div class="bar-row"><span class="bar-label">${C.esc(r.label)}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round((r.value / max) * 100)}%"></div></div><span class="bar-value">${fmtCAD(r.value)}</span></div>`).join("")}</div>`;
-}
-export function renderReports(C) {
-  const { f, fin, bi } = reportData(C);
-  const type = mod.report;
-  const s = mod.slice;
-  const sliceBar = `<div class="card"><h2>${C.esc(C.t("slice"))}</h2><div class="two-col">
-    <label class="field">${C.esc(C.t("lawyer"))}<select id="slice-lawyer"><option value="All">${C.esc(C.t("all"))}</option>${C.state.users.map((u) => `<option value="${u.id}" ${s.lawyer === u.id ? "selected" : ""}>${C.esc(u.name)}</option>`).join("")}</select></label>
-    <label class="field">${C.esc(C.t("practiceArea"))}<select id="slice-area"><option value="All">${C.esc(C.t("all"))}</option>${["Litigation", "Real Estate", "Family", "Corporate"].map((a) => `<option ${s.area === a ? "selected" : ""}>${C.esc(C.t(C.areaKey(a)))}</option>`).join("")}</select></label>
-    <label class="field">${C.esc(C.t("matter"))}<select id="slice-matter"><option value="All">${C.esc(C.t("all"))}</option>${C.state.matters.map((m) => `<option value="${m.id}" ${s.matter === m.id ? "selected" : ""}>${C.esc(m.number)}</option>`).join("")}</select></label>
-    <label class="field">${C.esc(C.t("period"))}<select id="slice-period"><option value="30" ${s.period === 30 ? "selected" : ""}>30 ${C.esc(C.t("days"))}</option><option value="90" ${s.period === 90 ? "selected" : ""}>90 ${C.esc(C.t("days"))}</option><option value="365" ${s.period === 365 ? "selected" : ""}>365 ${C.esc(C.t("days"))}</option></select></label>
-  </div></div>`;
-  const kpis = `<div class="stats-grid">
-    ${C.statCard(C.t("collected"), fmtCAD(f.collected), C.t("sliceApplied"))}
-    ${C.statCard(C.t("outstanding"), fmtCAD(f.outstanding), "")}
-    ${C.statCard(C.t("unbilled"), fmtCAD(f.unbilled), "")}
-    ${C.statCard(C.t("utilization"), bi.utilization + "%", `${fmtHours(bi.billableHours)} / ${fmtHours(bi.totalHours)}`)}
-    ${C.statCard(C.t("firmTrust"), fmtCAD(f.trust.balance), C.t("trustNeverRevenue"))}
-    ${C.statCard(C.t("billed"), fmtCAD(bi.rows.reduce((a, r) => a + r.billed, 0)), "")}
-  </div>`;
-  let body = "";
-  const areaRows = Object.entries(bi.byArea).map(([k, v]) => ({ label: C.t(C.areaKey(k)), value: v.dollars }));
-  const lawyerRows = Object.entries(bi.byLawyer).map(([k, v]) => ({ label: C.userById(k).name, value: v.dollars }));
-  const catRows = Object.entries(bi.byCat).map(([k, v]) => ({ label: k, value: v.dollars }));
-  if (type === "creditNotes") {
-    const notes = C.state.creditNotes || [];
-    body = notes.length ? `<div class="card table-wrap"><table class="data-table"><thead><tr><th>${C.esc(C.t("date"))}</th><th>${C.esc(C.t("invoice"))}</th><th>${C.esc(C.t("amount"))}</th></tr></thead><tbody>${notes.map((n) => `<tr><td>${C.esc(n.date)}</td><td>${C.esc(n.invoiceNumber)}</td><td>${fmtCAD(n.amount)}</td></tr>`).join("")}</tbody></table></div>`
-      : `<div class="card">${emptyState(C, "noCreditNotes")}</div>`;
-  } else if (type === "trust") {
-    body = barChart(C, C.t("reportTrust"), C.state.matters.map((m) => ({ label: m.number, value: matterFinance(C.state, m).trust.balance })), "CAD ($)") +
-      `<div class="card table-wrap"><table class="data-table"><thead><tr><th>${C.esc(C.t("matter"))}</th><th>${C.esc(C.t("received"))}</th><th>${C.esc(C.t("used"))}</th><th>${C.esc(C.t("balance"))}</th></tr></thead><tbody>${C.state.matters.map((m) => { const tr = matterFinance(C.state, m).trust; return `<tr><td>${C.esc(m.number)}</td><td>${fmtCAD(tr.received)}</td><td>${fmtCAD(tr.used)}</td><td>${fmtCAD(tr.balance)}</td></tr>`; }).join("")}</tbody></table><p class="muted">${C.esc(C.t("trustNeverRevenue"))}</p></div>`;
-  } else if (type === "timeEntries") {
-    body = barChart(C, C.t("reportTimeEntries"), catRows, "CAD ($)") +
-      `<div class="card table-wrap"><table class="data-table"><thead><tr><th>${C.esc(C.t("matter"))}</th><th>${C.esc(C.t("hours"))}</th><th>${C.esc(C.t("billed"))}</th><th>${C.esc(C.t("unbilled"))}</th></tr></thead><tbody>${bi.rows.map((r) => `<tr><td>${C.esc(r.matter.number)}</td><td>${fmtHours(r.hours)}</td><td>${fmtCAD(r.billed)}</td><td>${fmtCAD(r.unbilled)}</td></tr>`).join("")}</tbody></table></div>`;
-  } else if (type === "matterProductivity" || type === "productivity") {
-    body = barChart(C, C.t("reportProductivity"), lawyerRows, "CAD ($)") +
-      `<div class="card table-wrap"><table class="data-table"><thead><tr><th>${C.esc(C.t("lawyer"))}</th><th>${C.esc(C.t("billed"))}</th><th>${C.esc(C.t("hours"))}</th></tr></thead><tbody>${Object.entries(bi.byLawyer).map(([k, v]) => `<tr><td>${C.esc(C.userById(k).name)}</td><td>${fmtCAD(v.dollars)}</td><td>${fmtHours(v.hours)}</td></tr>`).join("")}</tbody></table></div>`;
-  } else if (type === "client") {
-    body = barChart(C, C.t("reportClient"), C.state.contacts.filter((c) => c.role === "Client").map((c) => ({ label: c.name, value: C.state.matters.filter((m) => m.client === c.id).reduce((a, m) => a + matterFinance(C.state, m).billed, 0) })), "CAD ($)") +
-      `<div class="card table-wrap"><table class="data-table"><thead><tr><th>${C.esc(C.t("client"))}</th><th>${C.esc(C.t("billed"))}</th><th>${C.esc(C.t("outstanding"))}</th></tr></thead><tbody>${C.state.contacts.filter((c) => c.role === "Client").map((c) => { const ms = C.state.matters.filter((m) => m.client === c.id); return `<tr><td>${C.esc(c.name)}</td><td>${fmtCAD(ms.reduce((a, m) => a + matterFinance(C.state, m).billed, 0))}</td><td>${fmtCAD(ms.reduce((a, m) => a + matterFinance(C.state, m).outstanding, 0))}</td></tr>`; }).join("")}</tbody></table></div>`;
-  } else if (type === "tax") {
-    const tax = Math.round(f.collected * 0.13);
-    body = `<div class="card"><h2>${C.esc(C.t("reportTax"))}</h2><p>${C.esc(C.t("taxNote"))}</p><dl class="facts"><dt>${C.esc(C.t("collected"))}</dt><dd>${fmtCAD(f.collected)}</dd><dt>HST 13%</dt><dd>${fmtCAD(tax)}</dd></dl></div>`;
-  } else {
-    // revenue / receivable / billingHistory / payment / paymentsCollected default: area + lawyer charts + matter table
-    body = barChart(C, C.t("reportRevenue"), areaRows, "CAD ($)") + barChart(C, C.t("reportProductivity"), lawyerRows, "CAD ($)") +
-      `<div class="card table-wrap"><table class="data-table"><thead><tr><th>${C.esc(C.t("matter"))}</th><th>${C.esc(C.t("billed"))}</th><th>${C.esc(C.t("collected"))}</th><th>${C.esc(C.t("unbilled"))}</th><th>${C.esc(C.t("remaining"))}</th></tr></thead><tbody>${bi.rows.map((r) => `<tr><td>${C.esc(r.matter.number)}</td><td>${fmtCAD(r.billed)}</td><td>${fmtCAD(r.collected)}</td><td>${fmtCAD(r.unbilled)}</td><td>${fmtCAD(r.remaining)}</td></tr>`).join("")}</tbody></table></div>`;
-  }
-  return `<section class="view" id="view-reports"><h1>${C.esc(C.t("reports"))}</h1>
-    <div class="today-tabs" style="flex-wrap:wrap">${REPORT_TYPES.map((r) => `<button data-report-type="${r}" class="${type === r ? "active" : ""}">${C.esc(C.t("report" + r[0].toUpperCase() + r.slice(1)))}</button>`).join("")}</div>
-    ${sliceBar}${kpis}${body}</section>`;
-}
+// Moved to reports.js in Phase 3 (fin.js was 88.2KB against the 90KB
+// single-file upload cap). Re-exported so existing import sites
+// (app.js, tests/regression.mjs) keep working unchanged.
+export { REPORT_TYPES, reportData, renderReports, reportState, setReportType, setReportSlice } from "./reports.js";
 
 // ================= FLOWS (modals) =================
 // One modal shell; each flow is 1–3 steps with a step bar. All writes go
@@ -530,7 +467,7 @@ export function flowHtml(C) {
     }
     case "task": {
       titleKey = "newTask"; labels = ["stepWhat", "stepAssign", "stepReview"];
-      if (flow.step === 1) body = fField(C, "name", fInput("title")) + fField(C, "description", fText("description", d.description || "")) + fField(C, "matter", fSelect("matterId", matterOpts(C), d.matterId || C.state.matters[0].id)) + fField(C, "taskType", fSelect("taskType", [["Call", "Call"], ["Email", "Email"], ["Filing", "Filing"], ["Meeting", "Meeting"], ["Review", "Review"], ["Other", "Other"]], d.taskType || "Review"));
+      if (flow.step === 1) body = fField(C, "name", fInput("title", "text", d.title || "")) + fField(C, "description", fText("description", d.description || "")) + fField(C, "matter", fSelect("matterId", matterOpts(C), d.matterId || C.state.matters[0].id)) + fField(C, "taskType", fSelect("taskType", [["Call", "Call"], ["Email", "Email"], ["Filing", "Filing"], ["Meeting", "Meeting"], ["Review", "Review"], ["Other", "Other"]], d.taskType || "Review"));
       else if (flow.step === 2) body = fField(C, "dueDate", fInput("dueDate", "date", d.dueDate || C.todayISO())) + fField(C, "priority", fSelect("priority", [["Low", C.t("low")], ["Medium", C.t("medium")], ["High", C.t("high")]], d.priority || "Medium")) + fField(C, "timeEstimate", fInput("timeEstimate", "text", d.timeEstimate || "")) + fField(C, "assignedTo", fSelect("assignee", C.state.users.map((u) => [u.id, u.name]), d.assignee || C.state.currentUserId));
       else body = `<dl class="facts"><dt>${C.esc(C.t("name"))}</dt><dd>${C.esc(d.title || "")}</dd><dt>${C.esc(C.t("matter"))}</dt><dd>${C.esc((C.matterById(d.matterId) || {}).name || "")}</dd><dt>${C.esc(C.t("dueDate"))}</dt><dd>${C.esc(d.dueDate || "")}</dd><dt>${C.esc(C.t("priority"))}</dt><dd>${C.esc(d.priority || "")}</dd><dt>${C.esc(C.t("assignedTo"))}</dt><dd>${C.esc(C.userById(d.assignee).name)}</dd></dl>`;
       break;
@@ -559,12 +496,18 @@ export function flowHtml(C) {
     }
     case "contact": {
       titleKey = "newContact"; labels = ["stepDetails"];
+      const repRows = (key, type, labelKey) => {
+        const vals = (d[key] && d[key].length ? d[key] : [""]).slice(0, 5);
+        return `<div class="field"><span>${C.esc(C.t(labelKey))}</span>${vals.map((v, i) =>
+          `<div class="repeat-row"><input data-f-list="${key}" type="${type}" value="${C.esc(v)}">${vals.length > 1 ? `<button type="button" data-del-row="${key}" data-row="${i}" aria-label="${C.esc(C.t("delete"))}">×</button>` : ""}</div>`).join("")}
+          <button type="button" class="add-field-btn" data-add-field="${key}">+ ${C.esc(C.t("add" + key[0].toUpperCase() + key.slice(1, -1)))}</button></div>`;
+      };
       body = fField(C, "kind", fSelect("kind", [["Person", C.t("person")], ["Company", C.t("company")]], d.kind || "Person")) +
-        `<div class="two-col">${fField(C, "firstName", fInput("firstName"))}${fField(C, "lastName", fInput("lastName"))}</div>` +
-        fField(C, "title", fInput("title")) + fField(C, "company", fInput("company")) +
+        `<div class="two-col">${fField(C, "firstName", fInput("firstName", "text", d.firstName || ""))}${fField(C, "lastName", fInput("lastName", "text", d.lastName || ""))}</div>` +
+        fField(C, "title", fInput("title", "text", d.title || "")) + fField(C, "company", fInput("company", "text", d.company || "")) +
         fField(C, "type", fSelect("role", [["Client", C.t("client")], ["Opposing counsel", C.t("opposingCounsel")], ["Expert", "Expert"], ["Other", C.t("other")]], d.role || "Client")) +
-        fField(C, "email", fInput("email", "email")) + fField(C, "phone", fInput("phone", "tel")) +
-        fField(C, "tags", fInput("tags", "text", d.tags || "")) + fField(C, "customField", fInput("customField"));
+        repRows("emails", "email", "email") + repRows("phones", "tel", "phone") + repRows("addresses", "text", "address") +
+        fField(C, "tags", fInput("tags", "text", d.tags || "")) + fField(C, "customField", fInput("customField", "text", d.customField || ""));
       break;
     }
     case "payment": {
@@ -674,10 +617,11 @@ export function flowHtml(C) {
   }
   const maxStep = labels.length;
   const isLast = flow.step >= maxStep;
+  const art = stepArtHtml(C, flow.kind, flow.step);
   return `<div class="modal-overlay" id="flow-overlay"><div class="modal" role="dialog" aria-label="${C.esc(C.t(titleKey))}">
     <div class="modal-head"><h2>${C.esc(C.t(titleKey))}</h2><button id="flow-x" aria-label="${C.esc(C.t("close"))}">×</button></div>
     ${stepBar(C, labels, flow.step)}
-    <div class="wizard-body">${body}</div>${err}
+    <div class="wizard-body">${art}${body}</div>${err}
     <div class="modal-foot">
       ${flow.step > 1 ? `<button id="flow-back" type="button">${C.esc(C.t("back"))}</button>` : ""}
       <button id="flow-cancel" type="button">${C.esc(C.t("cancel"))}</button>
@@ -691,6 +635,13 @@ function collectFlow() {
   document.querySelectorAll("[data-f]").forEach((el) => {
     flow.data[el.dataset.f] = el.type === "checkbox" ? el.checked : el.value;
   });
+  // Repeatable rows keep their values as typed, INCLUDING empty rows:
+  // an added-but-unfilled row must survive the next re-render (the next
+  // Add click). Empty values are filtered out at save time (confirmFlow).
+  for (const key of ["emails", "phones", "addresses"]) {
+    if (!document.querySelector(`[data-f-list="${key}"]`)) continue;
+    flow.data[key] = [...document.querySelectorAll(`[data-f-list="${key}"]`)].map((el) => el.value.trim());
+  }
 }
 function validateFlow(C) {
   const d = flow.data;
@@ -738,7 +689,10 @@ export function confirmFlow(C) {
     case "expense": C.state.expenses.push({ id: uid("ex"), matterId: d.matterId, date: d.date || C.todayISO(), item: d.item, amount: num(d.amount), status: "Unbilled", category: d.category || "Admin" }); break;
     case "contact": {
       const name = d.kind === "Company" ? (d.company || d.lastName || "") : `${d.firstName || ""} ${d.lastName || ""}`.trim();
-      C.state.contacts.push({ id: uid("c"), kind: d.kind || "Person", name, email: d.email || "", phone: d.phone || "", role: d.role || "Client", matterIds: [], title: d.title || "", company: d.company || "", tags: (d.tags || "").split(",").map((s) => s.trim()).filter(Boolean) });
+      const emails = (d.emails || (d.email ? [d.email] : [])).map((s) => String(s).trim()).filter(Boolean);
+      const phones = (d.phones || (d.phone ? [d.phone] : [])).map((s) => String(s).trim()).filter(Boolean);
+      const addresses = (d.addresses || []).map((s) => String(s).trim()).filter(Boolean);
+      C.state.contacts.push({ id: uid("c"), kind: d.kind || "Person", name, emails, phones, addresses, email: emails[0] || "", phone: phones[0] || "", role: d.role || "Client", matterIds: [], title: d.title || "", company: d.company || "", tags: (d.tags || "").split(",").map((s) => s.trim()).filter(Boolean) });
       break;
     }
     case "payment": {
@@ -821,6 +775,23 @@ export function wireFlow(C) {
   document.querySelectorAll("[data-f]").forEach((el) => {
     if (el.tagName === "SELECT") el.addEventListener("change", () => { collectFlow(); C.render(); });
   });
+  document.querySelectorAll("[data-add-field]").forEach((b) => b.addEventListener("click", () => {
+    collectFlow();
+    const key = b.dataset.addField;
+    const cur = flow.data[key] && flow.data[key].length ? [...flow.data[key]] : [""];
+    if (cur.length >= 5) return;
+    cur.push("");
+    flow.data[key] = cur;
+    C.render();
+  }));
+  document.querySelectorAll("[data-del-row]").forEach((b) => b.addEventListener("click", () => {
+    collectFlow();
+    const key = b.dataset.delRow;
+    const cur = [...(flow.data[key] || [])];
+    cur.splice(Number(b.dataset.row), 1);
+    flow.data[key] = cur.length ? cur : [""];
+    C.render();
+  }));
   document.querySelectorAll("[data-del-category]").forEach((b) => b.addEventListener("click", () => {
     C.state.customCategories = (C.state.customCategories || []).filter((c) => c !== b.dataset.delCategory);
     C.save(); C.render();
@@ -847,7 +818,7 @@ export function handleInline(C, el) {
   if (ds.timeFilter) { mod.timeFilter = ds.timeFilter; C.render(); return true; }
   if (ds.invTab) { mod.invTab = ds.invTab; C.render(); return true; }
   if (ds.accTab) { mod.accTab = ds.accTab; C.render(); return true; }
-  if (ds.reportType) { mod.report = ds.reportType; C.render(); return true; }
+  if (ds.reportType) { setReportType(ds.reportType); C.render(); return true; }
   if (ds.reconcile) { C.state.reconciled = C.state.reconciled || {}; C.state.reconciled[ds.reconcile] = !C.state.reconciled[ds.reconcile]; rerender(); return true; }
   if (ds.payInvoice) { openFlow("payment", { invoiceId: ds.payInvoice }); C.render(); return true; }
   if (ds.writeoffInvoice) {

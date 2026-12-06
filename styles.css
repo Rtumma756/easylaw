@@ -186,6 +186,56 @@ fieldset.field legend { font-weight: 600; padding: 0; }
   padding: 0.6rem 1.2rem; font-weight: 600; z-index: 60; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
 }
 
+/* Phase 3 — per-step background art + sample strips (standing rule:
+   each step of a core flow has its own background image + interactive
+   animation, plus a sample showing how it works). CSS gradients + inline
+   SVG scenes only — no external assets, $0. */
+.step-art {
+  height: 84px; border-radius: 10px; display: flex; align-items: center;
+  gap: 0.8rem; padding: 0 1rem; margin-bottom: 0.6rem;
+  position: relative; overflow: hidden;
+}
+.step-art .art-glyph {
+  width: 44px; height: 44px; flex: none; color: var(--accent);
+  animation: floaty 3s ease-in-out infinite;
+}
+.step-art .art-glyph svg { width: 100%; height: 100%; display: block; }
+.step-art .art-chip {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 999px; padding: 0.25rem 0.8rem; font-weight: 700;
+  font-size: 0.95rem; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+.art-a { background: linear-gradient(135deg, #dbeafe, #eff6ff); }
+.art-b { background: linear-gradient(135deg, #d1fae5, #ecfdf5); }
+.art-c { background: linear-gradient(135deg, #fef3c7, #fffbeb); }
+.art-d { background: linear-gradient(135deg, #ede9fe, #f5f3ff); }
+@keyframes floaty { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+.sample-strip {
+  display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center;
+  margin-bottom: 0.8rem; font-size: 0.85rem;
+}
+.sample-strip .sample-label { color: var(--muted); font-weight: 600; margin-right: 0.2rem; }
+.sample-strip .sample-chip {
+  background: var(--surface-muted); border: 1px solid var(--border);
+  border-radius: 999px; padding: 0.2rem 0.65rem; font-weight: 600;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+}
+.sample-strip .sample-chip.current {
+  background: var(--accent-soft); color: var(--accent); border-color: var(--accent);
+}
+/* Repeatable contact fields (Clio's Add email / Add phone / Add address). */
+.repeat-row { display: flex; gap: 0.4rem; align-items: center; margin-top: 0.25rem; }
+.repeat-row input { flex: 1; min-width: 0; }
+.repeat-row button {
+  border: 1px solid var(--border); background: var(--surface);
+  border-radius: 8px; padding: 0.4rem 0.6rem; cursor: pointer; flex: none;
+}
+.add-field-btn {
+  border: 1px dashed var(--border); background: none; border-radius: 8px;
+  padding: 0.4rem 0.7rem; cursor: pointer; margin: 0.25rem 0 0.8rem;
+  color: var(--accent); font-weight: 600;
+}
+
 @media (max-width: 640px) {
   .two-col { grid-template-columns: 1fr; }
   .facts { grid-template-columns: 120px 1fr; }

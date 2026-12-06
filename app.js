@@ -14,6 +14,8 @@ import { fmtCAD, fmtHours, entryDollars, buildTimeEntry, findOverlap, RATES, CAT
 import { fmtDateShort, iso, plainDue } from "./rules.js";
 import { STRINGS, tr } from "./i18n.js";
 import { renderCalendar, renderInbox, renderDocuments, renderTasks, renderTime, renderInvoices, renderAccounts, renderDocketing, renderUpdates, renderReports, flowHtml, wireFlow, openFlow, handleInline, conflictSearch, mod, DOCKETCA_URL, LEGALHELP_URL } from "./fin.js";
+import { stepArtHtml } from "./stepart.js";
+import { reportState } from "./reports.js";
 
 const state = loadState();
 let lang = "en";
@@ -414,12 +416,16 @@ function renderContacts() {
   }
   const cards = state.contacts.map((c) => {
     const linked = c.matterIds.map((id) => matterById(id)).filter(Boolean);
+    const emails = (c.emails && c.emails.length ? c.emails : (c.email ? [c.email] : []));
+    const phones = (c.phones && c.phones.length ? c.phones : (c.phone ? [c.phone] : []));
+    const addresses = (c.addresses && c.addresses.length ? c.addresses : []);
     return `<div class="card contact-card">
       <h2>${esc(c.name)}</h2>
       <p class="muted">${esc(t(c.kind === "Company" ? "company" : "person"))} · ${esc(t(c.role === "Client" ? "client" : c.role === "Opposing counsel" ? "opposingCounsel" : "other"))}${c.tags && c.tags.length ? ` · ${esc(c.tags.join(", "))}` : ""}</p>
       <dl class="facts">
-        <dt>${esc(t("email"))}</dt><dd>${esc(c.email)}</dd>
-        <dt>${esc(t("phone"))}</dt><dd>${esc(c.phone)}</dd>
+        <dt>${esc(t("email"))}</dt><dd>${emails.map((e) => esc(e)).join("<br>") || "—"}</dd>
+        <dt>${esc(t("phone"))}</dt><dd>${phones.map((p) => esc(p)).join("<br>") || "—"}</dd>
+        ${addresses.length ? `<dt>${esc(t("address"))}</dt><dd>${addresses.map((a) => esc(a)).join("<br>")}</dd>` : ""}
         <dt>${esc(t("linkedMatters"))}</dt><dd>${linked.map((m) => `<a href="#/matter/${m.id}">${esc(m.number)}</a>`).join(", ") || esc(t("noItems"))}</dd>
       </dl>
     </div>`;
@@ -560,10 +566,11 @@ function renderWizard() {
       ${overlap ? `<p class="warn">${esc(t("overlapWarning"))}</p>` : ""}`;
     }
   }
+  const art = stepArtHtml({ state, t, esc, lang }, "time", wizard.step);
   return `<div class="modal-overlay" id="wiz-overlay"><div class="modal" role="dialog" aria-label="${esc(t("newTimeEntry"))}">
     <div class="modal-head"><h2>${esc(t("newTimeEntry"))}</h2><button id="wiz-x" aria-label="${esc(t("close"))}">×</button></div>
     ${stepBar}
-    <div class="wizard-body">${body}</div>
+    <div class="wizard-body">${art}${body}</div>
     ${wizard.error ? `<p class="wizard-error">${esc(t(wizard.error))}</p>` : ""}
     <div class="modal-foot">
       ${wizard.step > 1 ? `<button id="wiz-back" type="button">${esc(t("back"))}</button>` : ""}
@@ -819,10 +826,10 @@ function render() {
   bindSelect("#dock-matter", (v) => { mod.dockMatter = v; mod.dockWhy = null; render(); });
   bindSelect("#dock-jur", (v) => { mod.dockJur = v; render(); });
   bindSelect("#upd-matter", (v) => { mod.updMatter = v; render(); });
-  bindSelect("#slice-lawyer", (v) => { mod.slice.lawyer = v; render(); });
-  bindSelect("#slice-area", (v) => { mod.slice.area = v; render(); });
-  bindSelect("#slice-matter", (v) => { mod.slice.matter = v; render(); });
-  bindSelect("#slice-period", (v) => { mod.slice.period = Number(v); render(); });
+  bindSelect("#slice-lawyer", (v) => { reportState.slice.lawyer = v; render(); });
+  bindSelect("#slice-area", (v) => { reportState.slice.area = v; render(); });
+  bindSelect("#slice-matter", (v) => { reportState.slice.matter = v; render(); });
+  bindSelect("#slice-period", (v) => { reportState.slice.period = Number(v); render(); });
   const dq = $("#doc-query");
   if (dq) dq.addEventListener("input", () => { mod.docQuery = dq.value; });
   const cq = $("#conflict-query");

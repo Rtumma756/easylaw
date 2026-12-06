@@ -14,7 +14,9 @@ import {
   findOverlap, fmtCAD, fmtHours,
 } from "../finance.js";
 import { canDo, LAWYER_ONLY_ACTIONS, roleLabelKey, canEditEntry } from "../permissions.js";
-import { billableActivities, billTotalForLines, trustAlert, conflictSearch, allTransactions, REPORT_TYPES } from "../fin.js";
+import { billableActivities, billTotalForLines, trustAlert, conflictSearch, allTransactions, REPORT_TYPES, openFlow, confirmFlow } from "../fin.js";
+import { reportData, reportState, setReportSlice } from "../reports.js";
+import { stepArtHtml } from "../stepart.js";
 import { cascadeRows } from "../rules.js";
 
 let pass = 0, fail = 0;
@@ -375,7 +377,7 @@ check("allTransactions: trust movements never counted as revenue (payments total
   allTransactions(seed).filter((x) => x.kind === "payment").reduce((a, x) => a + x.amount, 0) === 7500);
 check("reports: Clio's 12 report types present", REPORT_TYPES.length === 12
   && ["receivable", "billingHistory", "client", "creditNotes", "matterProductivity", "payment", "paymentsCollected", "productivity", "revenue", "tax", "timeEntries", "trust"].every((r) => REPORT_TYPES.includes(r)));
-check("fin.js renders all 15 module views", ["renderCalendar", "renderInbox", "renderDocuments", "renderTasks", "renderTime", "renderInvoices", "renderAccounts", "renderDocketing", "renderUpdates", "renderReports"].every((f) => finJs.includes(`export function ${f}`)));
+check("fin.js renders all 15 module views (Reports lives in reports.js, re-exported)", ["renderCalendar", "renderInbox", "renderDocuments", "renderTasks", "renderTime", "renderInvoices", "renderAccounts", "renderDocketing", "renderUpdates"].every((f) => finJs.includes(`export function ${f}`)) && finJs.includes("renderReports") && fs.readFileSync(new URL("../reports.js", import.meta.url), "utf-8").includes("export function renderReports"));
 check("fin.js has the DocketCA + Legal Help links with exact hrefs + target=_blank",
   finJs.includes('DOCKETCA_URL = "https://docketca.vercel.app"') && finJs.includes('LEGALHELP_URL = "https://legal-help-app.vercel.app"')
   && finJs.includes('target="_blank"'));
@@ -404,6 +406,117 @@ check("cascade preview: moving M-0147's trigger +7 days moves its chart deadline
   })());
 check("seed reconciliation still holds after Phase 2 (billed 14,500 / collected 7,500 / outstanding 7,000 / trust 7,000)",
   firmTotals(seed).billed === 14500 && firmTotals(seed).collected === 7500 && firmTotals(seed).outstanding === 7000 && firmTotals(seed).trust.balance === 7000);
+check("fin.js stays under the 90KB single-file upload cap (Reports split out in Phase 3)",
+  finJs.length < 90 * 1024, `${finJs.length} bytes`);
+
+// ---- 15. Phase 3: sliced Report KPIs, step art + samples, repeatable contacts ----
+{
+  const mockC = { state: seed, t: (k) => STRINGS.en[k] ?? k, esc: (s) => String(s ?? ""), lang: "en" };
+  // Default slice: KPIs equal the firm figures (spec seed table).
+  setReportSlice({ lawyer: "All", area: "All", matter: "All", period: 365 });
+  let rd = reportData(mockC);
+  check("reports KPI default slice: collected 7,500 / outstanding 7,000",
+    rd.bi.collected === 7500 && rd.bi.outstanding === 7000, `got ${rd.bi.collected}/${rd.bi.outstanding}`);
+  check("reports KPI default slice: unbilled 3,600 / trust 7,000 / billed 14,500 (fixed fee included)",
+    rd.bi.unbilled === 3600 && rd.bi.trust === 7000 && rd.bi.rows.reduce((a, r) => a + r.billed, 0) === 14500,
+    `got ${rd.bi.unbilled}/${rd.bi.trust}/${rd.bi.rows.reduce((a, r) => a + r.billed, 0)}`);
+  check("reports KPI default slice: utilization 87% = 45 recorded / 52 total hours",
+    rd.bi.utilization === 87 && rd.bi.recordedHours === 45 && rd.bi.totalHours === 52, `got ${rd.bi.utilization}% ${rd.bi.recordedHours}/${rd.bi.totalHours}`);
+  check("reports KPI default slice: M-0151 row billed 3,500 (fixed fee) / remaining 0 / 100%",
+    rd.bi.rows.find((r) => r.matter.id === "m-0151").billed === 3500
+    && rd.bi.rows.find((r) => r.matter.id === "m-0151").remaining === 0
+    && rd.bi.rows.find((r) => r.matter.id === "m-0151").pct === 100);
+  // Matter slice: KPIs equal that matter's figures (the pinned regression).
+  setReportSlice({ matter: "m-0147" });
+  rd = reportData(mockC);
+  check("reports KPI matter slice m-0147: one row, collected 2,000 / outstanding 4,600",
+    rd.bi.rows.length === 1 && rd.bi.collected === 2000 && rd.bi.outstanding === 4600, `got ${rd.bi.collected}/${rd.bi.outstanding}`);
+  check("reports KPI matter slice m-0147: unbilled 1,000 / trust 3,000 / billed 6,600",
+    rd.bi.unbilled === 1000 && rd.bi.trust === 3000 && rd.bi.rows[0].billed === 6600, `got ${rd.bi.unbilled}/${rd.bi.trust}/${rd.bi.rows[0].billed}`);
+  check("reports KPI matter slice m-0147: utilization 92% = 23 recorded / 25 total hours",
+    rd.bi.utilization === 92 && rd.bi.recordedHours === 23 && rd.bi.totalHours === 25, `got ${rd.bi.utilization}%`);
+  setReportSlice({ matter: "m-0151" });
+  rd = reportData(mockC);
+  check("reports KPI matter slice m-0151 (fixed fee): collected 3,500 / outstanding 0 / unbilled 0 / trust 1,500",
+    rd.bi.collected === 3500 && rd.bi.outstanding === 0 && rd.bi.unbilled === 0 && rd.bi.trust === 1500,
+    `got ${rd.bi.collected}/${rd.bi.outstanding}/${rd.bi.unbilled}/${rd.bi.trust}`);
+  // Area slice: Litigation is only m-0147, so it matches that matter.
+  setReportSlice({ matter: "All", area: "Litigation" });
+  rd = reportData(mockC);
+  check("reports KPI area slice Litigation matches m-0147 (collected 2,000 / outstanding 4,600 / trust 3,000)",
+    rd.bi.collected === 2000 && rd.bi.outstanding === 4600 && rd.bi.trust === 3000);
+  // Period slice: all seed dates are within 30 days, so figures are unchanged.
+  setReportSlice({ area: "All", period: 30 });
+  rd = reportData(mockC);
+  check("reports KPI period 30d: seed figures unchanged (collected 7,500 / unbilled 3,600 / trust 7,000)",
+    rd.bi.collected === 7500 && rd.bi.unbilled === 3600 && rd.bi.trust === 7000);
+  // Reset the shared slice state for anything that runs after this suite.
+  setReportSlice({ lawyer: "All", area: "All", matter: "All", period: 365 });
+  check("report slice state resets to All / 365", reportState.slice.matter === "All" && reportState.slice.period === 365);
+}
+{
+  // Step art + sample strips (Gap 1): every step of the four core flows
+  // renders its own background + the sample strip, with computed values.
+  const artC = { state: seed, t: (k) => STRINGS.en[k] ?? k, esc: (s) => String(s ?? ""), lang: "en" };
+  for (const [kind, steps] of [["time", 4], ["matter", 3], ["bill", 3], ["task", 3]]) {
+    for (let s = 1; s <= steps; s++) {
+      const html = stepArtHtml(artC, kind, s);
+      check(`step art: ${kind} step ${s} renders its background + sample strip`,
+        html.includes('class="step-art ') && html.includes('class="sample-strip"') && html.includes("sample-chip"));
+    }
+  }
+  check("step art: time steps each have their own gradient class",
+    (() => {
+      const classes = [1, 2, 3, 4].map((s) => (stepArtHtml(artC, "time", s).match(/step-art (art-\w)/) || [])[1]);
+      return new Set(classes).size === 4;
+    })());
+  check("step art: time sample shows the computed sample (M-2026-0147, Research, 2 h, $600)",
+    stepArtHtml(artC, "time", 1).includes("M-2026-0147") && stepArtHtml(artC, "time", 3).includes("$600") && stepArtHtml(artC, "time", 2).includes("Research"));
+  check("step art: bill sample shows Singh, 2 billable lines, $1,250",
+    stepArtHtml(artC, "bill", 1).includes("Harpreet Singh") && stepArtHtml(artC, "bill", 1).includes("2 billable lines") && stepArtHtml(artC, "bill", 1).includes("$1,250"));
+  check("step art: matter sample shows the client + Hourly $350/h",
+    stepArtHtml(artC, "matter", 1).includes("Harpreet Singh") && stepArtHtml(artC, "matter", 2).includes("$350/h"));
+  check("step art: task sample shows the first task + its matter",
+    stepArtHtml(artC, "task", 1).includes("Draft affidavit of documents") && stepArtHtml(artC, "task", 1).includes("M-2026-0147"));
+  check("step art: flows without step art render nothing (event)",
+    stepArtHtml(artC, "event", 1) === "" && stepArtHtml(artC, "contact", 1) === "");
+  check("time wizard calls stepArtHtml per step",
+    appJs.includes('stepArtHtml({ state, t, esc, lang }, "time", wizard.step)'));
+  check("fin.js flows call stepArtHtml per step",
+    finJs.includes("stepArtHtml(C, flow.kind, flow.step)"));
+  const css = fs.readFileSync(new URL("../styles.css", import.meta.url), "utf-8");
+  check("step-art CSS exists (gradients, floaty animation, sample strip, repeat rows)",
+    css.includes(".step-art") && css.includes("@keyframes floaty") && css.includes(".sample-strip")
+    && css.includes(".art-a") && css.includes(".art-d") && css.includes(".repeat-row"));
+}
+{
+  // Repeatable contact fields (Gap 3): Add email / Add phone / Add address.
+  check("contact form has repeatable email/phone/address rows",
+    finJs.includes('data-f-list=') && finJs.includes('data-add-field=') && finJs.includes('data-del-row='));
+  check("contact repeat i18n keys present EN+FR",
+    ["addEmail", "addPhone", "addAddress", "address", "sampleLabel"].every((k) => k in STRINGS.en && k in STRINGS.fr));
+  const cState = structuredClone(seed);
+  const mockFlowC = {
+    state: cState, save() {}, setFlash() {}, render() {},
+    t: (k) => STRINGS.en[k] ?? k, todayISO: () => iso(new Date()),
+    matterById: (id) => cState.matters.find((m) => m.id === id),
+    contactById: (id) => cState.contacts.find((c) => c.id === id),
+    userById: (id) => cState.users.find((u) => u.id === id),
+    me: () => cState.users[0],
+  };
+  openFlow("contact", { kind: "Person", firstName: "Test", lastName: "Person", role: "Client",
+    emails: ["a@example.ca", "b@example.ca"], phones: ["416-555-0001", "416-555-0002"],
+    addresses: ["1 Main St", "2 Second St"] });
+  confirmFlow(mockFlowC);
+  const nc = cState.contacts.find((c) => c.name === "Test Person");
+  check("contact create stores 2 emails / 2 phones / 2 addresses as arrays",
+    !!nc && nc.emails.length === 2 && nc.phones.length === 2 && nc.addresses.length === 2,
+    nc ? JSON.stringify(nc) : "not created");
+  check("contact create keeps scalar email/phone as the first values (seed-shaped views keep working)",
+    !!nc && nc.email === "a@example.ca" && nc.phone === "416-555-0001");
+  check("seed reconciliation unchanged after the contact create",
+    firmTotals(cState).billed === 14500 && firmTotals(cState).collected === 7500);
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

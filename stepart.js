@@ -1,0 +1,101 @@
+// EasyLaw step art + sample strips — shared by the time-entry wizard
+// (app.js) and the fin.js flows (matter, bill, task). Standing rule (spec
+// + QUALITY-BAR): each step of a core flow has its own background image +
+// interactive animation, plus a sample showing how it works. CSS gradients
+// + inline SVG scenes only — no external assets, $0 (same approach as
+// DocketCA's .step-art). Sample values are computed from the shared ledger
+// (seed matters, activity rates, billable lines) — never hardcoded showcase
+// figures.
+import { RATES, entryDollars, entryBilling, fmtCAD, fmtHours } from "./finance.js";
+import { fmtDateShort } from "./rules.js";
+
+// Compact stroke SVGs (currentColor), one scene per step.
+const svg = (inner) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+const SCENES = {
+  briefcase: svg(`<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M3 12h18"/>`),
+  list: svg(`<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1" fill="currentColor"/><circle cx="4.5" cy="12" r="1" fill="currentColor"/><circle cx="4.5" cy="18" r="1" fill="currentColor"/>`),
+  clock: svg(`<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`),
+  checkDoc: svg(`<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M9 14l2 2 4-4"/>`),
+  person: svg(`<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/>`),
+  coins: svg(`<circle cx="9" cy="9" r="6"/><path d="M14.5 5.5a6 6 0 1 1-9 9"/><path d="M9 6.5v5M7 8h4"/>`),
+  people: svg(`<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.5 3-5.5 6.5-5.5s6.5 2 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.7c2.8.3 5 2 5 4.8"/>`),
+  sliders: svg(`<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>`),
+  invoice: svg(`<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8M8 17h5"/>`),
+  clipboard: svg(`<rect x="5" y="4" width="14" height="17" rx="2"/><rect x="9" y="2" width="6" height="4" rx="1"/><path d="M9 11h6M9 15h4"/>`),
+  personCal: svg(`<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><circle cx="12" cy="15" r="2.5"/>`),
+};
+// Per flow: one [gradient class, scene, step-label key] per step.
+const ART = {
+  time: [
+    ["art-a", SCENES.briefcase, "stepMatter"],
+    ["art-b", SCENES.list, "stepActivity"],
+    ["art-c", SCENES.clock, "stepTime"],
+    ["art-d", SCENES.checkDoc, "stepReview"],
+  ],
+  matter: [
+    ["art-a", SCENES.person, "stepClient"],
+    ["art-b", SCENES.coins, "stepFee"],
+    ["art-d", SCENES.checkDoc, "stepReview"],
+  ],
+  bill: [
+    ["art-a", SCENES.people, "stepClients"],
+    ["art-c", SCENES.sliders, "stepSettings"],
+    ["art-d", SCENES.invoice, "stepReview"],
+  ],
+  task: [
+    ["art-a", SCENES.clipboard, "stepWhat"],
+    ["art-b", SCENES.personCal, "stepAssign"],
+    ["art-d", SCENES.checkDoc, "stepReview"],
+  ],
+};
+
+// Sample chips per flow, computed from the ledger. The chip matching the
+// current step is highlighted so the strip also orients the user.
+function sampleChips(C, kind) {
+  const st = C.state;
+  const firstMatter = st.matters[0];
+  const firstClient = st.contacts.find((c) => c.role === "Client") || st.contacts[0];
+  if (kind === "time") {
+    if (!firstMatter) return [];
+    return [firstMatter.number, "Research", fmtHours(2), fmtCAD(2 * (RATES.Research || 0))];
+  }
+  if (kind === "matter") {
+    if (!firstMatter || !firstClient) return [];
+    return [firstClient.name, firstMatter.practiceArea,
+      `${C.t(firstMatter.feeArrangement === "Hourly" ? "hourly" : firstMatter.feeArrangement === "Fixed fee" ? "fixedFee" : "contingency")}${firstMatter.hourlyRate ? ` · ${fmtCAD(firstMatter.hourlyRate)}${C.t("perHour")}` : ""}`];
+  }
+  if (kind === "bill") {
+    if (!firstClient) return [];
+    let n = 0, total = 0;
+    for (const m of st.matters.filter((x) => x.client === firstClient.id)) {
+      for (const e of st.timeEntries.filter((x) => x.matterId === m.id)) {
+        if ((e.status === "Unbilled" || (e.status === "Billable" && entryBilling(e) === "Unbilled")) && !e.byArrangement) { n++; total += entryDollars(e); }
+      }
+      for (const x of st.expenses.filter((x) => x.matterId === m.id && x.status === "Unbilled")) { n++; total += x.amount; }
+    }
+    return [firstClient.name, `${n} ${C.t("billableLines")}`, fmtCAD(total)];
+  }
+  if (kind === "task") {
+    const tk = st.tasks[0];
+    if (!tk) return [];
+    const m = st.matters.find((x) => x.id === tk.matterId) || firstMatter;
+    return [tk.title, m ? m.number : "", C.t(tk.priority.toLowerCase()), fmtDateShort(new Date(tk.dueDate + "T12:00:00"), C.lang)];
+  }
+  return [];
+}
+
+export function sampleStripHtml(C, kind, step) {
+  const chips = sampleChips(C, kind);
+  if (!chips.length) return "";
+  return `<div class="sample-strip"><span class="sample-label">${C.esc(C.t("sampleLabel"))}</span>${chips.map((c, i) =>
+    `<span class="sample-chip${i === step - 1 ? " current" : ""}">${C.esc(c)}</span>`).join("")}</div>`;
+}
+
+// The per-step background banner + sample strip for a core flow.
+// Returns "" for flows without step art (they keep the step bar + fade).
+export function stepArtHtml(C, kind, step) {
+  const def = ART[kind];
+  if (!def || step < 1 || step > def.length) return "";
+  const [cls, scene, labelKey] = def[step - 1];
+  return `<div class="step-art ${cls}"><span class="art-glyph">${scene}</span><span class="art-chip">${C.esc(C.t(labelKey))}</span></div>${sampleStripHtml(C, kind, step)}`;
+}

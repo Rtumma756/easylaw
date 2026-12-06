@@ -159,7 +159,7 @@ session; nothing was created, saved, sent, invited or paid there.
   Time & expenses, Invoices, Accounts, Docketing, Client updates, Reports,
   Create (+) remaining ten items, Start timer, Users/roles enforcement,
   Matters/Contacts create-edit, in-module connected-app links).
-  Suites: regression 175/175, DOM smoke 94/94, viewport-390 38/38.
+  Suites: regression 214/214, DOM smoke 110/110, viewport-390 44/44.
 - **Calendar:** Month/Week/Day/List views; new event in Clio's field order
   (Title, All day, Start/End, Event type, Matter, Calendar, Location,
   Attendees, Description); calendars My, Firm, Tasks, Statute of
@@ -201,6 +201,19 @@ session; nothing was created, saved, sent, invited or paid there.
 - **Reports:** Clio's 12, computed from the shared ledger, one slice state
   (lawyer / practice area / matter / period) updating charts and tables;
   axes with units on every chart; Credit notes honest empty state.
+  **Phase 3 (Dec 5, 2026): the KPI cards now follow the slice** — collected,
+  outstanding, unbilled, utilization and trust are derived from the same
+  sliced aggregation (`summarizeBI` + slice-filtered invoices) as the charts
+  and tables, never firm-wide. Slice to M-0147 → collected $2,000,
+  outstanding $4,600, unbilled $1,000, trust $3,000, billed $6,600,
+  utilization 92% (23/25 h) — asserted in the suite and in DOM smoke.
+  Reports moved to `reports.js` (fin.js was 88.2KB against the 90KB
+  single-file upload cap; fin.js now ~82KB). Two more slice fixes in the
+  same area: utilization is recorded/total hours (87% firm-wide, per the
+  spec seed table — the old billable-only definition gave 63% and disagreed
+  with Today) and fixed-fee billed/remaining now include the invoiced fixed
+  fee (M-0151: billed $3,500, remaining $0, 100% — the old row showed $0 /
+  $3,500).
 - **Create (+) — all eleven items** in Clio order, each opening its real
   flow; New matter in Clio's field order with Client REQUIRED (Save
   disabled until selected), 3-step; New expense → disbursement; Record
@@ -217,6 +230,27 @@ session; nothing was created, saved, sent, invited or paid there.
   Contacts New person/company, Conflict checks (name search across
   matters/contacts), Manage tags. Matters tabs Matters/Clients/Leads/
   Pending; Contacts tabs Contacts/Conflict checks.
+  **Phase 3 (Dec 5, 2026): New person has Clio's repeat fields** — Add
+  email / Add phone / Add address, up to 5 each, stored as arrays on the
+  contact (scalar email/phone kept as the first value so the seed-shaped
+  views keep working) and shown in full on the contact card. Pinned by a
+  regression check (confirmFlow stores 2+2+2) and a DOM smoke flow.
+  Fixed alongside: typed values in the contact and task forms survive a
+  mid-form re-render (Add-another / select change used to wipe them and
+  Save then failed with "Enter a name"), and added-but-unfilled repeat
+  rows survive the next Add click.
+- **3-step flows (Phase 3, Dec 5, 2026):** every step of the time-entry
+  wizard, New matter, bill generation and New task now has its own
+  background image + interactive animation (CSS gradient + inline SVG
+  scene, one gradient per step, floating glyph — same approach as
+  DocketCA's `.step-art`, no external assets, $0) plus a sample strip
+  showing how the flow works, computed from the ledger (time: M-2026-0147
+  → Research → 2 h → $600; bill: Singh → 2 lines → $1,250; matter: Singh
+  → Civil litigation → Hourly $350/h; task: first task → matter →
+  priority → due date). Shared helper `stepart.js`, used by the app.js
+  wizard and the fin.js flows. Pinned in regression (each step renders
+  `.step-art` + `.sample-strip`) and DOM smoke (live wizard + flows).
+  The step bar + fade animation are unchanged.
 - **Connected apps (§15):** DocketCA links (Docketing module, Why panels,
   matter deadline lists, calendar deadline entries) and Legal Help links
   (matter court/hearing section, calendar court-date entries), exact hrefs,
@@ -311,8 +345,15 @@ session; nothing was created, saved, sent, invited or paid there.
 - [ ] Docketing: ON chart builds from a trigger; Why panel shows the rule
       math; cascade preview moves dates on accept.
 - [ ] Client updates: draft preview shows real EN + FR text.
-- [ ] Reports: all 12 types; slice changes update charts/tables; axes
+- [ ] Reports: all 12 types; slice changes update KPIs, charts and
+      tables together (slice to M-0147 → collected $2,000, outstanding
+      $4,600, unbilled $1,000, trust $3,000, billed $6,600, 92%); axes
       show units; Credit notes empty state.
+- [ ] Time entry wizard: every step shows its own background art +
+      sample strip (Matter → Activity → Time → Review); New matter, bill
+      generation and New task show theirs too.
+- [ ] New person: Add email / Add phone / Add address each add a row;
+      two of each save and all show on the contact card.
 - [ ] Create (+): all 11 items open their real flows; New matter requires
       a client before Save.
 - [ ] Start timer: start in the header, stop opens the wizard prefilled.
@@ -325,16 +366,13 @@ session; nothing was created, saved, sent, invited or paid there.
 - **Clio trial flows — user to sign into Clio and confirm no flow is
   missing; add any missing flow.** (Recorded as an open item, not a defect.)
 - **Phase 2 known gaps (honest scope, not defects):**
-  - 3-step flows use a step bar + fade animation; per-step background
-    images + sample strips from the standing rule are not implemented
-    (same as the scaffold wizard).
-  - Reports KPI cards show firm-wide figures; the slice updates the
-    charts, tables and utilization, not the KPI cards.
-  - Contact create has one email / one phone field; Clio's Add email /
-    Add phone / Add address repeat fields are not built.
   - `cascadeRows` reads `deadline.dateISO` (DocketCA shape); EasyLaw
     stores `date` — fin.js normalizes at the call site (see the
     regression check); the engine itself is untouched.
+- **Phase 3 gaps closed (Dec 5, 2026):** per-step background images +
+  sample strips on the 3-step flows; Reports KPI cards following the
+  slice; repeatable email/phone/address on contact create — all fixed,
+  tested and live (see the proven-good list above).
 - Agent 3 verifies: all suites local + live, 390px sweep, fix defects,
   final deploy, report with per-module evidence + reconciliation proof +
   phone-test steps for the parent (parent runs the live browser

@@ -110,6 +110,37 @@ await page.click("#wiz-cancel");
 await page.waitForTimeout(300);
 check("390px wizard cancels cleanly", await page.locator("#wiz-overlay").count() === 0);
 
+// Bill generation flow (3 steps, step art + sample strip) at 390px.
+await page.goto(base + "/#/invoices", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+await page.click('#view-invoices [data-action="open-flow"][data-flow="bill"]');
+await page.waitForTimeout(400);
+await overflow("Bill flow step 1");
+await clipped("Bill flow step 1");
+check("390px bill flow renders step art + sample strip", await page.locator("#flow-overlay .step-art").count() === 1 && await page.locator("#flow-overlay .sample-strip").count() === 1);
+await page.click("#flow-cancel");
+await page.waitForTimeout(300);
+
+// New contact flow (repeatable email/phone/address rows) at 390px.
+await page.goto(base + "/#/contacts", { waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+await page.click('[data-action="open-flow"][data-flow="contact"]');
+await page.waitForTimeout(400);
+await page.click('[data-add-field="emails"]');
+await page.waitForTimeout(300);
+await page.click('[data-add-field="phones"]');
+await page.waitForTimeout(300);
+await page.click('[data-add-field="addresses"]');
+await page.waitForTimeout(300);
+await overflow("Contact flow with repeat rows");
+await clipped("Contact flow with repeat rows");
+check("390px contact flow shows 2 email + 2 phone + 2 address rows",
+  (await page.locator('input[data-f-list="emails"]').count()) === 2
+  && (await page.locator('input[data-f-list="phones"]').count()) === 2
+  && (await page.locator('input[data-f-list="addresses"]').count()) === 2);
+await page.click("#flow-cancel");
+await page.waitForTimeout(300);
+
 check("zero console errors at 390px", errors.length === 0, errors.join(" | ").slice(0, 300));
 
 await browser.close();

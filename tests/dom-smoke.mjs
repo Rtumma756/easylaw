@@ -132,9 +132,12 @@ check("wizard opens at step 1 (Matter)", await page.locator("#wiz-matter").count
 await page.selectOption("#wiz-matter", "m-0147");
 await page.waitForTimeout(300);
 check("wizard step 1 shows the matter rate $350/h", (await page.locator(".wizard-body").innerText()).includes("$350/h"));
+check("wizard step 1 renders its background art + sample strip", await page.locator("#wiz-overlay .step-art").count() === 1 && await page.locator("#wiz-overlay .sample-strip").count() === 1);
+check("wizard sample strip shows the computed sample (M-2026-0147, Research, 2 h, $600)", (await page.locator("#wiz-overlay .sample-strip").innerText()).includes("M-2026-0147") && (await page.locator("#wiz-overlay .sample-strip").innerText()).includes("$600"));
 await page.click("#wiz-next");
 await page.waitForTimeout(300);
 check("wizard step 2 (Activity) renders", await page.locator("#wiz-category").count() === 1);
+check("wizard step 2 renders a different background art than step 1", await page.locator("#wiz-overlay .step-art.art-b").count() === 1);
 await page.selectOption("#wiz-category", "Research");
 await page.fill("#wiz-item", "Smoke test research");
 await page.click("#wiz-next");
@@ -316,6 +319,27 @@ await page.click('[data-report-type="trust"]');
 await page.waitForTimeout(300);
 check("Trust report shows axes with units", (await page.locator("#view-reports").innerText()).includes("Axis units"));
 
+// Reports slice (fresh context = seed state): KPI cards follow the slice.
+const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+const page2 = await ctx2.newPage();
+page2.on("console", (m) => { if (m.type() === "error") errors.push("slice: " + m.text()); });
+page2.on("pageerror", (e) => errors.push("slice: " + String(e)));
+await page2.goto(base + "/#/reports", { waitUntil: "networkidle" });
+await page2.waitForTimeout(400);
+const defaultKpis = await page2.locator("#view-reports .stats-grid").innerText();
+check("Reports default KPIs: collected $7,500 / outstanding $7,000 / unbilled $3,600 / trust $7,000 / billed $14,500 / 87%",
+  ["$7,500", "$7,000", "$3,600", "$14,500", "87%"].every((v) => defaultKpis.includes(v)), defaultKpis);
+await page2.selectOption("#slice-matter", "m-0147");
+await page2.waitForTimeout(400);
+const slicedKpis = await page2.locator("#view-reports .stats-grid").innerText();
+check("Reports slice m-0147: KPI collected $2,000", slicedKpis.includes("$2,000"), slicedKpis);
+check("Reports slice m-0147: KPI outstanding $4,600", slicedKpis.includes("$4,600"), slicedKpis);
+check("Reports slice m-0147: KPI unbilled $1,000", slicedKpis.includes("$1,000"), slicedKpis);
+check("Reports slice m-0147: KPI trust $3,000", slicedKpis.includes("$3,000"), slicedKpis);
+check("Reports slice m-0147: KPI billed $6,600 / utilization 92%", slicedKpis.includes("$6,600") && slicedKpis.includes("92%"), slicedKpis);
+check("Reports slice m-0147: sliced table shows only that matter", (await page2.locator("#view-reports").innerText()).includes("M-2026-0147") && !(await page2.locator("#view-reports tbody").innerText()).includes("M-2026-0155"));
+await ctx2.close();
+
 // Create (+) menu now lists all eleven items in Clio order.
 await page.click("#create-btn");
 await page.waitForTimeout(300);
@@ -323,6 +347,29 @@ check("Create menu lists all 11 items", (await page.locator(".create-dropdown bu
   && (await page.locator(".create-dropdown button").last().innerText()) === "New bill");
 await page.click("#create-btn");
 await page.waitForTimeout(200);
+
+// Core-flow step art: New task and New matter via the Create menu.
+await page.click("#create-btn");
+await page.waitForTimeout(300);
+await page.click('[data-create="newTask"]');
+await page.waitForTimeout(400);
+check("New task step 1 renders its background art + sample strip", await page.locator("#flow-overlay .step-art").count() === 1 && await page.locator("#flow-overlay .sample-strip").count() === 1);
+check("New task sample strip shows the first task", (await page.locator("#flow-overlay .sample-strip").innerText()).includes("Draft affidavit of documents"));
+await page.click("#flow-cancel");
+await page.waitForTimeout(300);
+await page.click("#create-btn");
+await page.waitForTimeout(300);
+await page.click('[data-create="newMatter"]');
+await page.waitForTimeout(400);
+check("New matter step 1 renders its background art + sample strip", await page.locator("#flow-overlay .step-art").count() === 1 && await page.locator("#flow-overlay .sample-strip").count() === 1);
+check("New matter sample strip shows the client + fee", (await page.locator("#flow-overlay .sample-strip").innerText()).includes("Harpreet Singh") && (await page.locator("#flow-overlay .sample-strip").innerText()).includes("$350/h"));
+await page.selectOption('select[data-f="client"]', "c-singh");
+await page.fill('textarea[data-f="name"]', "Smoke test matter");
+await page.click("#flow-next");
+await page.waitForTimeout(300);
+check("New matter step 2 renders a different background art than step 1", await page.locator("#flow-overlay .step-art.art-b").count() === 1);
+await page.click("#flow-cancel");
+await page.waitForTimeout(300);
 
 // Clerk gates: switch to the Law Clerk (u-nair).
 await page.selectOption("#profile-select", "u-nair");
@@ -381,6 +428,36 @@ await page.waitForTimeout(300);
 await page.fill("#conflict-query", "Singh");
 await page.waitForTimeout(400);
 check("conflict search finds Singh", (await page.locator("#view-contacts").innerText()).includes("Harpreet Singh"));
+
+// New person with repeatable email / phone / address (Clio's Add fields).
+await page.click("#create-btn");
+await page.waitForTimeout(300);
+await page.click('[data-create="newContact"]');
+await page.waitForTimeout(400);
+await page.fill('input[data-f="firstName"]', "Test");
+await page.fill('input[data-f="lastName"]', "Person");
+await page.locator('input[data-f-list="emails"]').nth(0).fill("a@example.ca");
+await page.click('[data-add-field="emails"]');
+await page.waitForTimeout(300);
+await page.locator('input[data-f-list="emails"]').nth(1).fill("b@example.ca");
+await page.locator('input[data-f-list="phones"]').nth(0).fill("416-555-0001");
+await page.click('[data-add-field="phones"]');
+await page.waitForTimeout(300);
+await page.locator('input[data-f-list="phones"]').nth(1).fill("416-555-0002");
+await page.locator('input[data-f-list="addresses"]').nth(0).fill("1 Main St");
+await page.click('[data-add-field="addresses"]');
+await page.waitForTimeout(300);
+await page.locator('input[data-f-list="addresses"]').nth(1).fill("2 Second St");
+await page.click("#flow-confirm");
+await page.waitForTimeout(500);
+await page.click('[data-contacts-tab="contacts"]');
+await page.waitForTimeout(400);
+check("contact saved with both emails / phones / addresses on the card",
+  (await page.locator("#view-contacts").innerText()).includes("a@example.ca")
+  && (await page.locator("#view-contacts").innerText()).includes("b@example.ca")
+  && (await page.locator("#view-contacts").innerText()).includes("416-555-0002")
+  && (await page.locator("#view-contacts").innerText()).includes("1 Main St")
+  && (await page.locator("#view-contacts").innerText()).includes("2 Second St"));
 
 check("zero console errors", errors.length === 0, errors.join(" | ").slice(0, 500));
 
